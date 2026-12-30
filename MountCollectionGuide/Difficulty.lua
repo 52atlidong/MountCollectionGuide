@@ -8,6 +8,10 @@ local function grade(score)
     return "极难", "destructive"
 end
 
+-- Standard reputation points relative to neutral. The last tier alone takes
+-- as many points as the first three tiers combined.
+local standingPoints = { -42000, -6000, -3000, 0, 3000, 9000, 21000, 42000 }
+
 local function effort(row, weights)
     if row.reference or row.state == "unknown" or row.state == "unavailable" then return end
     if row.state == "met" then return 0 end
@@ -30,8 +34,21 @@ local function effort(row, weights)
         elseif row.kind == "cost" then
             local full = weights[row.costType .. "Weight"] or guide.PriceWeight(row.costType, row.required, row.currencyID)
             return 8 + (full - 8) * gap, ("%s还差 %d"):format(row.resource, missing)
-        elseif row.kind == "renown" or row.kind == "reputation" then
-            return 22 + ((weights.renownWeight or 70) - 22) * gap, row.kind == "renown" and "提升名望" or "提升声望"
+        elseif row.kind == "rank" then
+            -- Ranked fights get harder towards the end. Even a short final stretch
+            -- requires beating the remaining opponents before the vendor unlocks.
+            local range = weights.rank
+            local fraction = (missing - (row.progress or 0)) / math.max(1, row.required - 1)
+            local score = range[1] + (range[2] - range[1]) * math.sqrt(fraction)
+            return score, ("%s %d/%d"):format(row.resource, row.current, row.required), "等级挑战"
+        elseif row.kind == "renown" then
+            local fraction = math.min(1, (missing - (row.progress or 0)) / math.max(1, row.required - 1))
+            return 22 + ((weights.renownWeight or 70) - 22) * fraction, "提升名望"
+        elseif row.kind == "reputation" then
+            local start = standingPoints[row.current]
+            local earned = start + (standingPoints[row.current + 1] - start) * (row.progress or 0)
+            local remaining = standingPoints[row.required] - earned
+            return math.min(90, 22 + 48 * remaining / 42000), "提升声望"
         end
     end
     local estimate = weights[row.kind]

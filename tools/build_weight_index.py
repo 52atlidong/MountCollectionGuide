@@ -17,7 +17,7 @@ def classify(row):
     native = NATIVE.get(int(row["SourceTypeEnum"]), "unknown")
     if not source or source == "legacy":
         return "unknown"
-    if "trading post" in source:
+    if "trading post" in source and "garrison trading post" not in source:
         return "trading"
     if native == "card":
         return "card"
@@ -91,6 +91,29 @@ def unique_index(path, column):
     return result
 
 
+ALIASES = {
+    "the kurenai": "kurenai",
+    'steamwheedle "preservation" society': "steamwheedle preservation society",
+    "laughing skull": "laughing skull orcs",
+}
+
+
+def faction_id(factions, key, friendship=False):
+    faction = factions.get(ALIASES.get(key, key))
+    if not faction or int(faction["ReputationIndex"]) < 0:
+        return None
+    if bool(int(faction["FriendshipRepID"])) != friendship:
+        return None
+    return int(faction["ID"])
+
+
+def side_gate(factions, horde, alliance, rank, friendship=False):
+    h = faction_id(factions, horde, friendship)
+    a = faction_id(factions, alliance, friendship)
+    if h and a:
+        return f"factionBySide = {{ Horde = {h}, Alliance = {a} }}, {rank}"
+
+
 def requirement(row, achievements, factions):
     text = re.sub(r"\|c[\da-f]{8}|\|r", "", row["SourceText_lang"], flags=re.I)
     text = text.replace("|n", "\n")
@@ -102,16 +125,28 @@ def requirement(row, achievements, factions):
             if reward and reward == row["Name_lang"].strip().casefold():
                 return f'achievementID = {int(achievement["ID"])}, achievementReward = true'
     standings = {"Friendly": 5, "Honored": 6, "Revered": 7, "Exalted": 8}
-    matches = re.findall(r"Faction:\s*([^\n|]+?)\s*(?:- |\nRenown: )(Exalted|Revered|Honored|Friendly|\d+)", text)
+    brawl = re.search(r"Faction: Brawler's Guild \(Rank (\d+)\)", text)
+    if brawl:
+        return side_gate(factions, "brawl'gar arena", "bizmo's brawlpub",
+                         f"friendshipRank = {int(brawl[1])}", friendship=True)
+    tier = re.search(r"Faction: ([^\n|]+?) - Tier (\d+)", text)
+    if tier:
+        fid = faction_id(factions, tier[1].casefold(), friendship=True)
+        if fid:
+            return f"factionID = {fid}, friendshipRank = {int(tier[2])}"
+    matches = set(re.findall(r"Faction:\s*([^\n|]+?)\s*(?:- |\nRenown: )(Exalted|Revered|Honored|Friendly|\d+)", text))
+    matches.update(re.findall(r"Renown: ([^\n|]+?) Rank (\d+)", text))
+    for horde, alliance in [("The Mag'har", "The Kurenai"), ("Vol'jin's Headhunters", "Hand of the Prophet")]:
+        if matches == {(horde, "Exalted"), (alliance, "Exalted")}:
+            return side_gate(factions, horde.casefold(), alliance.casefold(), "standing = 8")
     if len(matches) != 1:
         return None
-    name, level = matches[0]
-    key = name.strip().casefold()
-    faction = factions.get("kurenai" if key == "the kurenai" else key)
-    if not faction or int(faction["FriendshipRepID"]) or int(faction["ReputationIndex"]) < 0:
+    name, level = matches.pop()
+    fid = faction_id(factions, name.strip().casefold())
+    if not fid:
         return None
     rank = f"standing = {standings[level]}" if level in standings else f"renownLevel = {int(level)}"
-    return f'factionID = {int(faction["ID"])}, {rank}'
+    return f"factionID = {fid}, {rank}"
 
 
 def main():

@@ -61,7 +61,7 @@
 
 [WeightIndex.lua](../MountCollectionGuide/WeightIndex.lua) 覆盖正式服 `12.1.7.71586` 的 1,716 条坐骑记录，按法术编号索引，对应 1,716 个不同的图鉴编号。数据来自 Wago 导出的 [Mount](https://wago.tools/db2/Mount/csv?build=12.1.7.71586)、[Faction](https://wago.tools/db2/Faction/csv?build=12.1.7.71586) 和 [Achievement](https://wago.tools/db2/Achievement/csv?build=12.1.7.71586) 三张客户端表。目录仍以游戏返回的名称、收藏状态与筛选条件为准，表中含占位、临时和已绝版记录。
 
-- 439 条含可拆分的标价，102 条通过唯一成就标题和坐骑奖励名双重匹配，82 条可定位对应的声望或名望门槛。各类可重叠。另有 83 条 MountTracker 坐骑掉率和手工核实的材料、路线与难度调整。
+- 439 条含可拆分的标价，102 条通过唯一成就标题和坐骑奖励名双重匹配，100 条可定位声望、名望或特殊等级门槛。各类可重叠。另有 83 条 MountTracker 坐骑掉率和手工核实的材料、路线与难度调整。
 - 记录按图鉴来源及成就类别划分。史诗掉落、节日掉落、探索成就、收集成就及赛季挑战可采用不同基准。没有可靠依据的条目保留未知状态或只列出可核对的途径。没有逐只实测获取时间。新增坐骑即使尚未录入快照，也会在建目录时按法术编号创建权重记录。
 - 新版本维护时，将同一版本的英文表保存为 `Mount.csv`、`Faction.csv`、`Achievement.csv`，放在同一目录。运行 `python3 tools/build_weight_index.py /path/to/Mount.csv --build 12.1.7.71586` 生成索引，复核记录总数、价格数量和测试断言。独立调整写入 `DifficultyData.lua`，不修改生成文件。
 
@@ -75,7 +75,8 @@
 | 有掉率样本的材料 | 用剩余数量除以样本掉率得到刷取量指标。每增加一个数量级加 22 分，从 12 分起，封顶 95。单次掉落数量和刷新速度不同，不能用它推断击杀次数 |
 | 其他已核实材料 | `满缺口权重 × (0.25 + 0.75 × √缺口比例)` |
 | 金币、货币或兑换物品 | 按价格和同类资源的参考量计算满缺口权重，随缺口比例降低。缺少同类基准时满缺口取 52 分。缺口归零后只计算剩余条件 |
-| 声望、名望 | 结合所需等级与当前等级，按缺口比例降分 |
+| 声望、名望 | 普通声望按各阶段所需的声望点数估算。名望按剩余等级比例估算。可读取本级进度时扣除已完成部分 |
+| 搏击俱乐部等特殊等级 | 从 1 级起按剩余等级比例的平方根降分，保留最后一段挑战的难度。达标后此项记 0 分 |
 | 坐骑直接掉落 | 使用 MountTracker 记录的掉率，每降低一个数量级加 28 分，从 22 分起，最高 100 分。缺少掉率和专属资料时估计 62 分 |
 | 账号奖励成就 | 未完成时按可读的直接子条件平均进度，最多减去基础分的 75%。个人条件、仅供参考或数据不完整时不推算部分进度。展开子项不重复计分 |
 | 剩余动作 | 使用坐骑专属权重或来源估值，例如前往商人 12 分、任务 30 分、前置待核实的宝藏 35 分 |
@@ -86,6 +87,8 @@
 
 ### 权重参考
 
+- [脱缰野马飞弹](https://www.wowhead.com/spell=1264643/ballistic-bronco)要求搏击俱乐部 8 级和 10000 金币，进击的布鲁诺要求 6 级和 4000 金币。按[搏击挑战机制](https://www.wowhead.com/guide/events/brawlers-guild-strategy-guide)分别设置 55–88 分、38–72 分的未达标区间。这些分值是插件估值。联盟读取阵营 2767，部落读取 2766，使用[特殊等级接口](https://warcraft.wiki.gg/wiki/API%3AC_GossipInfo.GetFriendshipReputationRanks)和[本级进度](https://warcraft.wiki.gg/wiki/API%3AC_GossipInfo.GetFriendshipReputation)，等级顺序参照 [FriendshipRepReaction](https://wago.tools/db2/FriendshipRepReaction/csv?build=12.1.7.71586)。等级不可读时保留要求并显示未知。
+- [普通声望](https://warcraft.wiki.gg/wiki/Exalted)从中立到崇拜共需 42000 点，其中崇敬到崇拜占 21000 点。插件读取[当前声望](https://warcraft.wiki.gg/wiki/API%3AC_Reputation.GetFactionDataByID)及[名望](https://warcraft.wiki.gg/wiki/API%3AC_MajorFactions.GetMajorFactionData)的本级进度，缺少分段数据时只按已确认的等级估算。
 - [妖祟邪羽飞鹰](https://www.wowhead.com/cn/item=257444/妖祟邪羽飞鹰)需要 1000 个[邪恶精华](https://www.wowhead.com/item=259361/vile-essence)。选用邪恶的白骨卫士掉落样本（23091 / 53097，约 43.5%），仅用来衡量刷材料的难度，不代表全部怪物或坐骑本身的掉率。
 - [先祖战熊](https://www.wowhead.com/item=257223/ancestral-war-bear)需要四件信物。[赤红孢子滑翔者](https://www.wowhead.com/cn/item=252017/赤红孢子滑翔者)需要 150 个[结晶树脂碎片](https://www.wowhead.com/item=260531/crystallized-resin-fragment)。材料编号和坐标对照本机 HandyNotes: Midnight v177 的祖阿曼及哈籁恩达尔区域记录。
 - [哈籁恩达尔宝藏](https://www.wowhead.com/cn/guide/midnight/harandar-rares-treasures-locations-tips-rewards)和[虚空风暴洞穴](https://www.wowhead.com/item=257446/reins-of-the-insatiable-shredclaw)分别涉及敲锣和闪电迷宫。

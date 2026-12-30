@@ -108,9 +108,12 @@ function guide.SourceKindsFor(mount, journal, covenantID)
     if guide.EndedPvP[mount.spellID] and not journal.sourceKinds.vendor then return { pvp = true } end
     if guide.TimewalkingSpells[mount.spellID] then return { vendor = true } end
     local route = applicableRoute(mount, covenantID)
+    local gate = mount.weights.gate
+    local gated = gate and (gate.factionID or gate.factionBySide)
     if route and route.achievementReward then return { achievement = true } end
     if route and (route.vendor or route.standing or route.renownLevel or route.amount or route.gold) then
-        return { vendor = true, reputation = route.standing ~= nil or route.renownLevel ~= nil }
+        return { vendor = true, reputation = route.standing ~= nil or route.renownLevel ~= nil
+            or gated ~= nil or journal.sourceKinds.reputation == true }
     end
 
     local kinds = {}
@@ -128,7 +131,10 @@ function guide.SourceKindsFor(mount, journal, covenantID)
     if kinds.treasure then kinds.drop = nil end
     if not next(kinds) and meta and meta.dropChance then kinds.drop = true end
     if not next(kinds) and mount.weights.source then kinds[mount.weights.source] = true end
-    if kinds.vendor and mount.weights.gate and mount.weights.gate.factionID then kinds.reputation = true end
+    if gated then
+        kinds.reputation = true
+        if mount.weights.source == "vendor" then kinds.vendor = true end
+    end
     if not next(kinds) then kinds.unknown = true end
     return kinds
 end

@@ -22,7 +22,7 @@ local function quantity(report, kind, name, origin, current, required, costType)
     row.current, row.required, row.resource, row.costType = current, required, name, costType
     if current == nil then
         row.title = ("%s · 需要 %d · 当前未知"):format(name, required)
-        if kind == "cost" or kind == "renown" then
+        if kind == "cost" or kind == "renown" or kind == "rank" then
             report.uncertain = report.uncertain or (name .. "的当前进度不可读，请核实购买条件。")
         end
     else
@@ -188,23 +188,56 @@ end
 
 local standings = { "仇恨", "敌对", "敌意", "中立", "友善", "尊敬", "崇敬", "崇拜" }
 
+local function levelProgress(row, value, low, high)
+    if row.state == "missing" and value and low and high and low <= value and value < high then
+        row.progress = (value - low) / (high - low)
+        row.origin = row.origin .. (" · 本级 %d/%d"):format(value - low, high - low)
+    end
+end
+
+local function rankRequirement(report, route, id, origin)
+    local api = C_GossipInfo
+    local ranks = id and readAPI(api and api.GetFriendshipReputationRanks, "table", id)
+    local current = ranks and guide.Read(ranks.currentLevel, "number")
+    local maximum = ranks and guide.Read(ranks.maxLevel, "number")
+    if current and (current < 1 or (maximum and (current > maximum or maximum < route.friendshipRank))) then
+        current = nil
+    end
+    local name = route.factionBySide and "搏击俱乐部等级" or (id == 2472 and "档案员卷宗等级" or "阵营等级")
+    local row = quantity(report, "rank", name, origin .. (id and " · 阵营 #" .. id or " · 阵营待确认"),
+        current, route.friendshipRank)
+    if row.state ~= "missing" then return end
+    local info = readAPI(api and api.GetFriendshipReputation, "table", id)
+    local value = info and guide.Read(info.standing, "number")
+    local low = info and guide.Read(info.reactionThreshold, "number")
+    local high = info and guide.Read(info.nextThreshold, "number")
+    levelProgress(row, value, low, high)
+end
+
 local function purchase(report, route, origin, side, skipPrice)
     local id = route.factionID or (route.factionBySide and route.factionBySide[side])
-    if route.renownLevel then
+    if route.friendshipRank then
+        rankRequirement(report, route, id, origin)
+    elseif route.renownLevel then
         local info = id and readAPI(C_MajorFactions and C_MajorFactions.GetMajorFactionData, "table", id)
         local name = (info and guide.Read(info.name, "string")) or route.factionName
             or (id == 2685 and "加乐宫会员奖励俱乐部") or "主要阵营"
-        quantity(report, "renown", name .. (route.renownLabel or "名望"), origin .. (id and " · 阵营 #" .. id or ""),
+        local row = quantity(report, "renown", name .. (route.renownLabel or "名望"), origin .. (id and " · 阵营 #" .. id or ""),
             info and guide.Read(info.renownLevel, "number"), route.renownLevel)
+        if info then
+            levelProgress(row, guide.Read(info.renownReputationEarned, "number"), 0, guide.Read(info.renownLevelThreshold, "number"))
+        end
     elseif route.standing then
         local info = id and readAPI(C_Reputation and C_Reputation.GetFactionDataByID, "table", id)
         local current = info and guide.Read(info.reaction, "number")
         local name = (info and guide.Read(info.name, "string")) or "阵营声望"
         local row = add(report, "reputation", ("%s · %s / %s"):format(name, standings[current] or "未知",
             standings[route.standing]), origin .. (id and " · 阵营 #" .. id or ""), "unknown")
-        if current then
+        if standings[current] then
             row.state = status(current >= route.standing)
             row.current, row.required = current, route.standing
+            levelProgress(row, guide.Read(info.currentStanding, "number"), guide.Read(info.currentReactionThreshold, "number"),
+                guide.Read(info.nextReactionThreshold, "number"))
         else
             report.uncertain = report.uncertain or "声望进度不可读，请核实购买条件。"
         end
@@ -293,12 +326,13 @@ local function journalSteps(report, mount, journal, kinds, route, note)
                 report.fields[key] = true
                 local gold = key == "price" and guide.PositiveID(value:gsub(",", ""):match("^(%d+)%s*金币$"))
                 local level = key == "level" and guide.PositiveID(value:match("^(%d+)$") or value:match("^(%d+)%s*级$"))
-                if gold and not (report.prices and #report.prices > 1) and not (route and (route.gold or route.amount)) then
+                local sameGold = gold and report.prices and #report.prices == 1 and report.prices[1].gold == gold
+                if gold and not report.prices and not (route and (route.gold or route.amount)) then
                     purchase(report, { gold = gold }, "图鉴价格")
                     report.hasPrice = true
                 elseif level and kinds.quest then
                     quantity(report, "level", "角色等级", "图鉴任务等级", readAPI(UnitLevel, "number", "player"), level)
-                else
+                elseif not sameGold then
                     local row = add(report, key, label .. "：" .. value, "图鉴原文", "unknown")
                     if key == "price" and (report.prices or (route and (route.amount or route.gold))) then row.reference = true end
                 end
@@ -384,6 +418,10 @@ local function journalSteps(report, mount, journal, kinds, route, note)
             end
             if key == "vendor" and report.uncertain then action = "核对商人" end
             local row = add(report, key, action .. (target and "：" .. target or ""), source)
+            if key == "reputation" and kinds.vendor and journal.sourceKinds.reputation then
+                row.state = "unknown"
+                report.uncertain = report.uncertain or "图鉴列出了声望或等级要求，当前进度待核实。"
+            end
             if key == "quest" then row.questName = journal.questName or nil end
             if key == "vendor" and report.uncertain then row.reference = true end
             if key == "vendor" then
@@ -419,8 +457,11 @@ function guide.Requirements(mount, journal, kinds, covenantID, note)
             and not guide.Routes[mount.spellID] and not (route and route.tokenAchievementID) then
             report.prices = mount.weights.prices
         end
+        local gate = mount.weights.gate
         local side
-        if mount.faction or (route and route.factionBySide) then side = readAPI(UnitFactionGroup, "string", "player") end
+        if mount.faction or (route and route.factionBySide) or (gate and gate.factionBySide) then
+            side = readAPI(UnitFactionGroup, "string", "player")
+        end
         if mount.faction == 0 or mount.faction == 1 then
             local required = mount.faction == 0 and "Horde" or "Alliance"
             local row = add(report, "faction", mount.faction == 0 and "使用部落角色" or "使用联盟角色", "图鉴阵营限制", "unknown")
@@ -443,9 +484,8 @@ function guide.Requirements(mount, journal, kinds, covenantID, note)
             end
             purchase(report, route, origin, side, report.prices ~= nil)
         end
-        local gate = mount.weights.gate
-        if gate and gate.factionID and not (route and (route.renownLevel or route.standing)) then
-            purchase(report, gate, "正式服图鉴 #" .. mount.weights.mountID)
+        if gate and (gate.factionID or gate.factionBySide) and not (route and (route.renownLevel or route.standing)) then
+            purchase(report, gate, "正式服图鉴 #" .. mount.weights.mountID, side)
             report.hasStanding = true
         end
         if journal.rewardAchievementID and not route then

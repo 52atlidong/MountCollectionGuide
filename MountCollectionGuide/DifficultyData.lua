@@ -3,6 +3,7 @@ local _, guide = ...
 -- Relative effort on a 0-100 scale. Only probabilities labelled as such are observations.
 -- Keep these profiles independent of the player's changing inventory and progress.
 guide.SourceWeights = {
+    rank = { 22, 70 },
     vendor = { 12, "前往商人处购买" }, treasure = { 35, "按宝藏来源估算，前置条件待核实" },
     quest = { 30, "完成任务" }, discovery = { 35, "探索解锁" },
     reputation = { 50, "积累声望" }, achievement = { 48, "完成成就" },
@@ -18,6 +19,9 @@ guide.SourceWeights = {
 -- Spell IDs, not journal IDs. Only apply a weight to its matching acquisition step.
 -- Material locations and drop samples are documented in README.md.
 guide.DifficultyWeights = {
+    -- Remaining challenge at the final rank, then effort from rank one.
+    [1264643] = { rank = { 55, 88 } },
+    [1264621] = { rank = { 38, 72 } },
     [1261576] = {
         treasure = { 16, "进入洞穴开启仪式颅骨" },
         materials = {

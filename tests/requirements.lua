@@ -147,6 +147,7 @@ mount(90015, 0, "任务奖励：测试任务|n要求：完成前置任务")
 mount(90016, 3, "商人：老枪安多|n地区：测试地区")
 mount(90017, 3, "暂不可获取。|n商人：商贩|n地区：测试地区")
 mount(90018, 0, "来源：已无法获得。|n地区：测试地区")
+mount(90019, 3, "商人出售：新商人|n阵营：新挑战（等级 9）|n价格：500金币")
 mount(1261648, 6, 'PvP：“至暗之夜”第1赛季|n评级竞技场和评级战场赛季奖励')
 mount(1261629, 6, "PvP: Midnight Season 1")
 mount(25863, 0, "")
@@ -180,6 +181,9 @@ end
 assert(indexed == 1716 and priced == 439 and journalIDs[2786] == 1261576)
 rows[1264184].kind, rows[1264184].raw = 3, "商人出售：任意时空漫游商人|n价格：5000|Hcurrency:1166|h|h"
 rows[452643].kind, rows[452643].raw = 3, "商人出售：波巴多姆|n地区：塔纳利斯"
+rows[1264643].kind = 7
+rows[1264643].raw = "商人出售：尤拉妮|n地区：比兹莫搏击俱乐部|n商人出售：缇娅娜·夜永"
+    .. "|n地区：搏击竞技场|n阵营：搏击俱乐部（等级 8）|n价格：10000金币"
 for spell in pairs(guide.MountMetadata) do assert(guide.WeightIndex[spell]) end
 print(("Weight index: %d spells, %d priced mounts"):format(indexed, priced))
 local catalog, byID = guide.BuildCatalog(), {}
@@ -377,6 +381,74 @@ assert(report(288587).score > report(142641).score)
 assert(get(447151, "cost").required == 900 and get(447151, "cost").origin:find("225557"))
 assert(guide.Filter(catalog, "225557", "missing")[1].spellID == 447151)
 assert(get(374048, "renown").required == 25)
+do
+    local originalMoney, originalFaction = money, UnitFactionGroup
+    local spell, rank, within, lastID = 1264643, 1, 0
+    money = 153238 * 10000
+    assert(report(spell).label == "未知" and get(spell, "rank").state == "unknown")
+    assert(report(90019).label == "未知" and get(90019, "reputation").title:find("新挑战"))
+    C_GossipInfo = {
+        GetFriendshipReputationRanks = function(id)
+            lastID = id
+            return { currentLevel = rank, maxLevel = id == 2472 and 6 or 8 }
+        end,
+        GetFriendshipReputation = function()
+            return { standing = 6000 + within, reactionThreshold = 6000, nextThreshold = 7000 }
+        end,
+    }
+    local first = report(spell)
+    assert(lastID == 2767 and first.complete == 1 and first.total == 3 and #first.rows == 3)
+    assert(first.label == "极难" and first.summary:find("搏击俱乐部等级 1/8"))
+    assert(first.score > report(1264621).score and get(1264621, "rank").required == 6)
+    local previous = first.score
+    for n = 2, 7 do
+        rank = n
+        local r = report(spell)
+        assert(r.score < previous and r.score > 60 and r.complete == 1)
+        previous = r.score
+    end
+    assert(previous == 69 and report(1264621).score == 12)
+    within = 750
+    assert(get(spell, "rank").progress == .75 and report(spell).score < previous)
+    local filtered = guide.Filter(catalog, "1264643", "missing", {source = "reputation"})
+    assert(#filtered == 1 and filtered[1].difficulty == report(spell).score)
+    assert(#guide.Filter({byID[spell]}, "2766", "missing", {source = "vendor"}) == 1)
+    rank = 8
+    assert(report(spell).score == 12 and report(spell).complete == 2)
+    money = 0
+    assert(get(spell, "cost").required == 10000 and report(spell).score > 12)
+    function UnitFactionGroup() return "Horde" end
+    assert(get(spell, "rank").state == "met" and lastID == 2766)
+    rank = -999
+    assert(report(spell).label == "未知")
+    rank = 5
+    assert(get(347251, "rank").required == 6 and lastID == 2472)
+    assert(get(34896, "reputation").origin:find("#941"))
+    function UnitFactionGroup() return "Neutral" end
+    assert(report(spell).label == "未知" and report(34896).label == "未知")
+    money, UnitFactionGroup, C_GossipInfo = originalMoney, originalFaction, nil
+    assert(get(39315, "reputation").origin:find("#978") and get(39315, "cost").required == 70)
+    assert(get(190977, "reputation").origin:find("#1847"))
+    assert(get(1282936, "renown").required == 8 and get(1282936, "renown").origin:find("#2792"))
+    for _, id in ipairs({129918, 130137, 130138, 171634, 171839}) do
+        assert(get(id, "reputation").required == 8)
+    end
+    local oldRep, oldMajor = C_Reputation, C_MajorFactions
+    local standing, earned = 21000, 0
+    C_Reputation = { GetFactionDataByID = function()
+        return { reaction = 7, currentStanding = standing, currentReactionThreshold = 21000, nextReactionThreshold = 42000 }
+    end }
+    C_MajorFactions = { GetMajorFactionData = function()
+        return { renownLevel = 7, renownReputationEarned = earned, renownLevelThreshold = 2500 }
+    end }
+    local start = get(1282936, "renown").score
+    assert(get(34896, "reputation").score == 46)
+    standing, earned = 31500, 2000
+    assert(get(34896, "reputation").score == 34 and get(1282936, "renown").score < start)
+    standing, earned = -999, -999
+    assert(get(34896, "reputation").score == 46 and get(1282936, "renown").score == start)
+    C_Reputation, C_MajorFactions = oldRep, oldMajor
+end
 assert(get(1261336, "cost").currencyID == 3392 and get(1261336, "cost").required == 2000)
 local parts = {}
 for _, row in ipairs(report(376875).rows) do

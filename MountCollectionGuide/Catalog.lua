@@ -338,9 +338,14 @@ function guide.BuildCatalog()
         if ok then
             name = name or ""
             spellID = guide.Read(spellID, "number")
-            -- Older references still describe the original Timeways achievement rewards.
             local route = guide.Routes[spellID]
-            if not route and not guide.TimewalkingSpells[spellID] then route = guide.ReferenceRoutes[spellID] end
+            local entry = guide.WeightIndex[spellID]
+            local sideGate = entry and entry.gate and entry.gate.factionBySide
+            local reference = guide.ReferenceRoutes[spellID]
+            -- A one-sided legacy route cannot replace both current journal vendors.
+            if not route and not guide.TimewalkingSpells[spellID] and not (sideGate and reference and reference.factionID) then
+                route = reference
+            end
             local acquisition = guide.AcquisitionLocations[spellID]
             local midnightItem = guide.MidnightItems[spellID] or extraItems[mountID]
             local itemID = (route and route.itemID) or (acquisition and acquisition.itemID) or midnightItem
@@ -416,6 +421,8 @@ local function matchesWeight(mount, id, key)
     if id then
         local gate = mount.weights.gate
         if gate and (gate.achievementID == id or gate.factionID == id) then return true end
+        local sides = gate and gate.factionBySide
+        if sides and (sides.Alliance == id or sides.Horde == id) then return true end
         if mount.weights.prices then
             for _, price in ipairs(mount.weights.prices) do
                 if price.currencyID == id or price.costItemID == id then return true end

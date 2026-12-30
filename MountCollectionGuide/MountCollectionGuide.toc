@@ -1,0 +1,27 @@
+## Interface: 120107
+## Title: 艾泽拉斯坐骑指南 By LYC
+## Notes: 查看坐骑来源、成就、商人资料和地图标记。
+## Author: LYC
+## Version: 0.1.0
+## SavedVariables: MountCollectionGuideDB
+## OptionalDeps: MCL, LycUI, BtWQuests, EllesmereUIQuestTracker
+## IconTexture: Interface\Icons\INV_Misc_Map_01
+
+Libs\LycUI\LycUI.lua
+Data.lua
+RouteData.lua
+MountMetadata.lua
+WeightIndex.lua
+DifficultyData.lua
+Filters.lua
+Catalog.lua
+Inventory.lua
+Quests.lua
+Locations.lua
+VendorPin.xml
+Actions.lua
+Difficulty.lua
+Requirements.lua
+Sources.lua
+RequirementView.lua
+Interface.lua

@@ -1,0 +1,7 @@
+## Interface: 120107
+## Title: LycUI
+## Notes: 适用于正式服插件的共享界面组件
+## Author: LYC
+## Version: 1.0.0
+
+LycUI.lua

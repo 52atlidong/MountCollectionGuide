@@ -1,0 +1,15 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+    <Frame name="MountCollectionGuideVendorPinTemplate" virtual="true" frameStrata="HIGH">
+        <Size x="20" y="20"/>
+        <Layers>
+            <Layer level="OVERLAY">
+                <Texture file="Interface\Icons\INV_Misc_Coin_01" setAllPoints="true"/>
+            </Layer>
+        </Layers>
+        <Scripts>
+            <OnLoad>
+                Mixin(self, MapCanvasPinMixin);
+            </OnLoad>
+        </Scripts>
+    </Frame>
+</Ui>

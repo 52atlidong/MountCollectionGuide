@@ -36,6 +36,17 @@ local function writeNotes(mountID)
     return note
 end
 
+function guide.IsFavorite(mountID)
+    local note = notesFor(mountID)
+    return note ~= nil and note.favorite == true
+end
+
+function guide.SetFavorite(mountID, favorite)
+    local note = writeNotes(mountID)
+    note.favorite = favorite and true or nil
+    if not next(note) then guide.notes[mountID] = nil end
+end
+
 function guide.SetMerchant(mountID, merchant)
     local note = writeNotes(mountID)
     note.vendor = merchant
@@ -383,8 +394,8 @@ function guide.BuildCatalog()
     return mounts
 end
 
-local function matchesFilters(mount, note, manual, vendor, filter, options, covenantID)
-    if filter == "annotated" and not (mount.route or guide.AcquisitionLocations[mount.spellID] or note) then return false end
+local function matchesFilters(mount, manual, vendor, filter, options, covenantID)
+    if filter == "favorites" and not guide.IsFavorite(mount.id) then return false end
     if filter == "unknown" and manual ~= false
         and (vendor or mount.sourceType ~= 3 or getJournal(mount).multipleVendors) then return false end
     if options.expansion and mount.expansion ~= options.expansion then return false end
@@ -467,7 +478,7 @@ function guide.Filter(mounts, search, filter, options)
             or (mount.journalName and mount.journalName:lower():find(key, 1, true))
             or (vendor and vendor.name:lower():find(key, 1, true))
             or matchesTimewalking(guide.TimewalkingVendors(mount, note), key)))
-        local included = match and matchesFilters(mount, note, manual, vendor, filter, options, covenantID)
+        local included = match and matchesFilters(mount, manual, vendor, filter, options, covenantID)
         -- The missing tab hides acquired mounts without changing the collection goal.
         if included and not mount.temporary then
             total = total + 1

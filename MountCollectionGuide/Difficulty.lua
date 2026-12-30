@@ -69,7 +69,7 @@ function guide.RateRequirements(report, mount)
         local score, why, basis = effort(row, mount.weights)
         row.score = score and math.floor(score + .5)
         if row.state == "unavailable" then
-            row.label, row.tone = mount.temporary and "不可收藏" or "绝版", "destructive"
+            row.label, row.tone = mount.temporary and "临时坐骑" or "绝版", "destructive"
         elseif row.reference then
             row.label, row.tone = "仅供参考", "muted"
         elseif score == 0 then
@@ -88,8 +88,8 @@ function guide.RateRequirements(report, mount)
     end
     report.complete, report.total = complete, complete + pending + unknown
     if report.unavailable then
-        report.score, report.label, report.tone = 115, mount.temporary and "不可收藏" or "绝版", "destructive"
-        report.summary = mount.temporary and "临时使用，无法加入收藏" or "绝版坐骑"
+        report.score, report.label, report.tone = 115, mount.temporary and "临时坐骑" or "绝版", "destructive"
+        report.summary = mount.temporary and "仅供临时使用，无法永久获得" or "绝版坐骑"
     elseif report.uncertain then
         report.showLocation = true
         report.score, report.label, report.tone = 101, "未知", "muted"
@@ -119,7 +119,7 @@ function guide.RateRequirements(report, mount)
     end
     if mount.collected and not mount.temporary then
         report.showLocation = nil
-        report.score, report.label, report.tone, report.summary = 125, "已收藏", "success", "当前角色的条件仅供参考"
+        report.score, report.label, report.tone, report.summary = 125, "已获得", "success", "当前角色的条件仅供参考"
     end
     return report
 end

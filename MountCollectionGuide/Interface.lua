@@ -22,8 +22,8 @@ local catalogFilters = {}
 local renderRows, renderDetails, refreshResults, openEditor
 local filters = {
     { "all", "全部", 60 },
-    { "missing", "未收藏", 74 },
-    { "annotated", "已标注", 74 },
+    { "missing", "未获得", 74 },
+    { "favorites", "收藏", 74 },
     { "unknown", "商人未知", 82 },
 }
 
@@ -138,10 +138,10 @@ local function filterMenu(parent, key, caption, options)
 end
 
 local function formatMountStatus(mount)
-    if mount.temporary then return "不可收藏", MUTED end
-    if mount.collected == true then return "已收藏", ACCENT end
-    if mount.collected == false then return "未收藏", MUTED end
-    return "收藏状态未知", MUTED
+    if mount.temporary then return "临时坐骑", MUTED end
+    if mount.collected == true then return "已获得", ACCENT end
+    if mount.collected == false then return "未获得", MUTED end
+    return "获得状态未知", MUTED
 end
 
 local function createMountRow(parent)
@@ -189,7 +189,7 @@ renderRows = function()
                 color = colors[mount.difficultyTone] or TEXT
             end
             row.icon:SetTexture(mount.icon)
-            row.name:SetText(mount.name)
+            row.name:SetText(guide.IsFavorite(mount.id) and ("|cfffac25c★|r " .. mount.name) or mount.name)
             row.status:SetText(status)
             row.status:SetWidth(mount.locationHint and 104 or 72)
             row.status:SetTextColor(unpack(color))
@@ -438,6 +438,9 @@ renderDetails = function(resetScroll)
     renderPreview(window.preview, mount, detail.displayID)
     summary.name:SetText(mount.name)
     summary.icon:SetTexture(mount.icon)
+    local favorite = guide.IsFavorite(mount.id)
+    summary.favorite.label:SetText(favorite and "取消收藏" or "加入收藏")
+    summary.favorite:SetActive(favorite)
     local mountStatus, color = formatMountStatus(mount)
     summary.metadata:SetText(("%s · 坐骑 #%d · 法术 #%d"):format(mountStatus, mount.id, mount.spellID))
     summary.metadata:SetTextColor(unpack(color))
@@ -512,7 +515,13 @@ refreshResults = function(resetScroll)
     if resetScroll then slider:SetValue(math.max(0, (selectedIndex or 1) - #window.rows)) end
     window.count:SetText(("已获得 %d / %d 只坐骑"):format(collected, total))
     local complete = filter == "missing" and total > 0 and collected == total
-    window.noResults:SetText(complete and "符合条件的坐骑已全部获得。" or "没有匹配的坐骑。")
+    local emptyText = "没有匹配的坐骑。"
+    if complete then
+        emptyText = "符合条件的坐骑已全部获得。"
+    elseif filter == "favorites" then
+        emptyText = "当前筛选下没有收藏。\n在坐骑详情中点击「加入收藏」。"
+    end
+    window.noResults:SetText(emptyText)
     window.noResults:SetShown(#results == 0)
     if selectedID ~= (selected and selected.id) then window.achievementInput:SetText("") end
     if editor and editor:IsShown() and (not selected or selected.id ~= editor.mountID) then editor:Hide() end
@@ -722,6 +731,7 @@ local function buildWindow()
     sortOrder:SetText("由易到难")
     panel.noResults = text(left, "GameFontHighlight", MUTED)
     panel.noResults:SetPoint("TOPLEFT", 12, -MOUNT_LIST_TOP - 11)
+    panel.noResults:SetPoint("RIGHT", left, "RIGHT", -12, 0)
 
     local right = frame(panel, nil, PANEL)
     right:SetPoint("TOPLEFT", left, "TOPRIGHT", 10, 0)
@@ -743,10 +753,21 @@ local function buildWindow()
         if selected then openSystemPanel(guide.OpenMountJournal(selected.id), CollectionsJournal or MountJournal) end
     end)
     journal:SetPoint("RIGHT", summary.wowhead, "LEFT", -DETAIL_BUTTON_GAP, 0)
+    summary.favorite = button(summary, "加入收藏", DETAIL_BUTTON_WIDTH, function()
+        if not selected then return end
+        guide.SetFavorite(selected.id, not guide.IsFavorite(selected.id))
+        if filter == "favorites" then
+            refreshResults(true)
+        else
+            renderRows()
+            renderDetails()
+        end
+    end)
+    summary.favorite:SetPoint("RIGHT", journal, "LEFT", -DETAIL_BUTTON_GAP, 0)
     summary.icon = summary:CreateTexture(nil, "ARTWORK")
     summary.icon:SetPoint("LEFT")
     summary.icon:SetSize(42, 42)
-    local actionsInset = 2 * DETAIL_BUTTON_WIDTH + DETAIL_BUTTON_GAP + 12
+    local actionsInset = 3 * DETAIL_BUTTON_WIDTH + 2 * DETAIL_BUTTON_GAP + 12
     summary.name = text(summary, "GameFontNormalLarge", TEXT)
     summary.name:SetPoint("TOPLEFT", summary.icon, "TOPRIGHT", 10, -2)
     summary.name:SetPoint("TOPRIGHT", -actionsInset, -3)

@@ -383,8 +383,7 @@ function guide.BuildCatalog()
     return mounts
 end
 
-local function matchesFilters(mount, note, manual, vendor, filter, options, covenantID, walk)
-    if filter == "missing" and (mount.collected ~= false or mount.temporary) then return false end
+local function matchesFilters(mount, note, manual, vendor, filter, options, covenantID)
     if filter == "annotated" and not (mount.route or guide.AcquisitionLocations[mount.spellID] or note) then return false end
     if filter == "unknown" and manual ~= false
         and (vendor or mount.sourceType ~= 3 or getJournal(mount).multipleVendors) then return false end
@@ -393,10 +392,6 @@ local function matchesFilters(mount, note, manual, vendor, filter, options, cove
         local journal = getJournal(mount)
         journalAchievementIDs(mount, journal)
         if not guide.SourceKindsFor(mount, journal, covenantID)[options.source] then return false end
-    end
-    if options.region and not guide.MatchesRegion(mount, manual, locationOverride(note), getJournal(mount),
-        options.region, covenantID, walk) then
-        return false
     end
     return true
 end
@@ -446,6 +441,7 @@ end
 
 function guide.Filter(mounts, search, filter, options)
     local list = {}
+    local collected, total = 0, 0
     local key = guide.Trim(search):lower()
     local id = guide.PositiveID(key:match("^#?(%d+)$"))
     local itemMountID = resolveMountID(C_MountJournal.GetMountFromItem, id)
@@ -454,7 +450,6 @@ function guide.Filter(mounts, search, filter, options)
     for _, mount in ipairs(mounts) do
         local note = notesFor(mount.id)
         local manual = merchantOverride(note)
-        local walk = (options.region or (key ~= "" and not id)) and guide.TimewalkingVendors(mount, note)
         local vendor = (type(manual) == "table" and manual)
             or (manual ~= false and mount.route and mount.route.vendor)
         if not vendor and manual ~= false and mount.sourceType == 3 and (key ~= "" or filter == "unknown") then
@@ -470,8 +465,15 @@ function guide.Filter(mounts, search, filter, options)
             or getJournal(mount).quests[id] or journalAchievementIDs(mount, getJournal(mount))[id]))
             or (not id and (mount.name:lower():find(key, 1, true)
             or (mount.journalName and mount.journalName:lower():find(key, 1, true))
-            or (vendor and vendor.name:lower():find(key, 1, true)) or matchesTimewalking(walk, key)))
-        if match and matchesFilters(mount, note, manual, vendor, filter, options, covenantID, walk) then
+            or (vendor and vendor.name:lower():find(key, 1, true))
+            or matchesTimewalking(guide.TimewalkingVendors(mount, note), key)))
+        local included = match and matchesFilters(mount, note, manual, vendor, filter, options, covenantID)
+        -- The missing tab hides acquired mounts without changing the collection goal.
+        if included and not mount.temporary then
+            total = total + 1
+            if mount.collected then collected = collected + 1 end
+        end
+        if included and (filter ~= "missing" or (mount.collected == false and not mount.temporary)) then
             local journal = getJournal(mount)
             journalAchievementIDs(mount, journal)
             local kinds = guide.SourceKindsFor(mount, journal, covenantID)
@@ -493,7 +495,7 @@ function guide.Filter(mounts, search, filter, options)
         if a.name ~= b.name then return a.name < b.name end
         return a.id < b.id
     end)
-    return list
+    return list, collected, total
 end
 
 function guide.Detail(mount)

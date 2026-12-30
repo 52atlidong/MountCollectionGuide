@@ -80,12 +80,6 @@ guide.SourceFieldKinds = {
 local nativeSourceKinds = { "drop", "quest", "vendor", "profession", nil, "achievement",
     "event", "promotion", "card", "shop", "discovery" }
 
-local function readMap(mapID)
-    if not mapID then return end
-    local ok, info = pcall(C_Map.GetMapInfo, mapID)
-    if ok then return guide.Read(info, "table") end
-end
-
 function guide.ActiveCovenant()
     if not (C_Covenants and C_Covenants.GetActiveCovenantID) then return end
     local ok, id = pcall(C_Covenants.GetActiveCovenantID)
@@ -147,97 +141,8 @@ function guide.SourceDescription(kinds)
     return table.concat(names, "、")
 end
 
-local function normalName(name)
-    local readable = guide.Read(name, "string")
-    return readable and guide.Trim(readable):lower()
-end
-
-local function mapLineage(mapID, inInstance, names)
-    local ids, zoneID = {}, nil
-    for _ = 1, 12 do
-        if not mapID or mapID == 0 or ids[mapID] then break end
-        local info = readMap(mapID)
-        local kind = info and guide.Read(info.mapType, "number")
-        if kind and (kind <= 2 or (inInstance and kind == 3 and next(ids))) then break end
-        ids[mapID] = true
-        if names and info then
-            local name = normalName(info.name)
-            if name and name ~= "" then names[name] = true end
-        end
-        if kind == 3 then
-            zoneID = mapID
-            break
-        end
-        mapID = info and guide.Read(info.parentMapID, "number")
-    end
-    return ids, zoneID
-end
-
-local function mapGroup(mapID)
-    if not (mapID and C_Map.GetMapGroupID) then return end
-    local ok, group = pcall(C_Map.GetMapGroupID, mapID)
-    if ok then
-        group = guide.Read(group, "number")
-        if group and group > 0 then return group end
-    end
-end
-
-function guide.CurrentRegion()
-    local ok, id = pcall(C_Map.GetBestMapForUnit, "player")
-    local mapID = ok and guide.Read(id, "number")
-    local names = {}
-    local inInstance = IsInInstance and guide.Read(IsInInstance(), "boolean") == true
-    local ids, zoneID = mapLineage(mapID, inInstance, names)
-    local zone = GetRealZoneText and guide.Read(GetRealZoneText(), "string")
-    local subZone = GetSubZoneText and guide.Read(GetSubZoneText(), "string")
-    local mapInfo = readMap(mapID)
-    local mapName = mapInfo and guide.Read(mapInfo.name, "string")
-    local function add(name)
-        local key = normalName(name)
-        if key and key ~= "" then names[key] = true end
-    end
-    add(zone)
-    add(subZone)
-    if GetZoneText then add(GetZoneText()) end
-    return {
-        ids = ids, names = names, zoneID = zoneID,
-        inInstance = inInstance, group = inInstance and mapGroup(mapID),
-        caption = (zone and zone ~= "" and zone) or mapName or "区域未知",
-    }
-end
-
 function guide.LocationMetadata(mount, covenantID)
     local metadata = mount.metadata
     if metadata and metadata.covenants and covenantID ~= 4 then return metadata.covenants[covenantID] end
     return metadata
-end
-
-local function matchesMap(mapID, region)
-    if region.ids[mapID] then return true end
-    if region.inInstance then return region.group ~= nil and mapGroup(mapID) == region.group end
-    local _, zoneID = mapLineage(mapID)
-    return region.zoneID ~= nil and zoneID == region.zoneID
-end
-
-function guide.MatchesRegion(mount, manual, place, journal, region, covenantID, walk)
-    if walk then
-        for _, point in ipairs(walk.points) do
-            if matchesMap(point.mapID, region) then return true end
-        end
-        return false
-    end
-    local vendor = type(manual) == "table" and manual
-    local route = applicableRoute(mount, covenantID)
-    local meta = guide.LocationMetadata(mount, covenantID)
-    local mapID = (place and (place.mapID or guide.MapForLocationName(place.location, mount.expansion)))
-        or (vendor and vendor.mapID) or (route and route.vendor and route.vendor.mapID)
-        or (journal.questPoint and journal.questPoint.mapID)
-        or (meta and (meta.mapID or guide.MapForLocationName(meta.zone, mount.expansion)))
-    if mapID then return matchesMap(mapID, region) end
-    local location = (place and place.location) or (vendor and vendor.location) or (meta and meta.zone)
-    if location and region.names[normalName(location)] then return true end
-    for _, zone in ipairs(journal.zones) do
-        if region.names[normalName(zone)] then return true end
-    end
-    return false
 end

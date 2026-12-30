@@ -5,7 +5,7 @@ local colors = ui.colors
 local ACCENT, TEXT, MUTED = colors.success, colors.foreground, colors.mutedForeground
 local BASE, PANEL, HOVER, SELECTED = colors.background, colors.card, colors.secondary, colors.accent
 local MAIN_WIDTH, MAIN_HEIGHT = 1240, 642
-local MOUNT_ROW_COUNT, MOUNT_ROW_HEIGHT, MOUNT_ROW_STEP = 12, 28, 31
+local MOUNT_ROW_COUNT, MOUNT_ROW_HEIGHT, MOUNT_ROW_STEP, MOUNT_LIST_TOP = 13, 28, 31, 101
 local DETAIL_BUTTON_WIDTH, DETAIL_BUTTON_GAP = 86, 6
 local PREVIEW_WIDTH, PREVIEW_DELAY = 320, .22
 local PREVIEW_CACHE_SIZE, SEARCH_DELAY = 3, .10
@@ -18,7 +18,7 @@ local escapeRegistered = false
 local catalog, results = nil, {}
 local searchTimer
 local selected, filter
-local catalogFilters = { currentArea = false }
+local catalogFilters = {}
 local renderRows, renderDetails, refreshResults, openEditor
 local filters = {
     { "all", "全部", 60 },
@@ -480,16 +480,17 @@ end
 refreshResults = function(resetScroll)
     local selectedID = selected and selected.id
     selected = nil
-    local region = catalogFilters.currentArea and guide.CurrentRegion()
     local query = guide.Trim(window.search:GetText() or "")
-    local options = { region = region, expansion = catalogFilters.expansion, source = catalogFilters.source }
-    results = guide.Filter(catalog, query, filter, options)
+    local options = { expansion = catalogFilters.expansion, source = catalogFilters.source }
+    local collected, total
+    results, collected, total = guide.Filter(catalog, query, filter, options)
     -- Widen only an empty search result. Keep the default intact for the next query.
     if not window.expansionChosen and options.expansion then
         if query ~= "" and #results == 0 then
             options.expansion = nil
-            results = guide.Filter(catalog, query, filter, options)
-            if #results > 0 then
+            local wider, widerCollected, widerTotal = guide.Filter(catalog, query, filter, options)
+            if #wider > 0 or (total == 0 and widerTotal > 0) then
+                results, collected, total = wider, widerCollected, widerTotal
                 feedback("当前资料片没有匹配项，已搜索全部资料片。")
             else
                 options.expansion = catalogFilters.expansion
@@ -509,8 +510,9 @@ refreshResults = function(resetScroll)
     slider:SetMinMaxValues(0, math.max(0, #results - #window.rows))
     slider:SetShown(#results > #window.rows)
     if resetScroll then slider:SetValue(math.max(0, (selectedIndex or 1) - #window.rows)) end
-    window.count:SetText(("%d / %d 只坐骑"):format(#results, #catalog))
-    window.regionName:SetText(region and region.caption or "")
+    window.count:SetText(("已获得 %d / %d 只坐骑"):format(collected, total))
+    local complete = filter == "missing" and total > 0 and collected == total
+    window.noResults:SetText(complete and "符合条件的坐骑已全部获得。" or "没有匹配的坐骑。")
     window.noResults:SetShown(#results == 0)
     if selectedID ~= (selected and selected.id) then window.achievementInput:SetText("") end
     if editor and editor:IsShown() and (not selected or selected.id ~= editor.mountID) then editor:Hide() end
@@ -686,26 +688,16 @@ local function buildWindow()
     expansionMenu:SetPoint("TOPLEFT", 10, -71)
     local sourceMenu = filterMenu(left, "source", "来源", guide.Sources)
     sourceMenu:SetPoint("LEFT", expansionMenu, "RIGHT", 5, 0)
-    local currentArea = button(left, "仅当前区域", 114, function(control)
-        catalogFilters.currentArea = not catalogFilters.currentArea
-        control:SetActive(catalogFilters.currentArea)
-        refreshResults(true)
-    end)
-    currentArea:SetPoint("TOPLEFT", 10, -100)
-    panel.regionName = text(left, "GameFontHighlightSmall", MUTED)
-    panel.regionName:SetPoint("LEFT", currentArea, "RIGHT", 8, 0)
-    panel.regionName:SetPoint("RIGHT", left, "RIGHT", -10, 0)
-    panel.regionName:SetWordWrap(false)
 
     panel.rows = {}
     for i = 1, MOUNT_ROW_COUNT do
         local row = createMountRow(left)
-        row:SetPoint("TOPLEFT", 9, -132 - (i - 1) * MOUNT_ROW_STEP)
+        row:SetPoint("TOPLEFT", 9, -MOUNT_LIST_TOP - (i - 1) * MOUNT_ROW_STEP)
         row:SetPoint("RIGHT", left, "RIGHT", -22, 0)
         panel.rows[i] = row
     end
     local slider = CreateFrame("Slider", nil, left)
-    slider:SetPoint("TOPRIGHT", -7, -132)
+    slider:SetPoint("TOPRIGHT", -7, -MOUNT_LIST_TOP)
     slider:SetSize(8, (MOUNT_ROW_COUNT - 1) * MOUNT_ROW_STEP + MOUNT_ROW_HEIGHT)
     slider:SetOrientation("VERTICAL")
     slider:SetValueStep(1)
@@ -729,8 +721,7 @@ local function buildWindow()
     sortOrder:SetPoint("BOTTOMRIGHT", -10, 11)
     sortOrder:SetText("由易到难")
     panel.noResults = text(left, "GameFontHighlight", MUTED)
-    panel.noResults:SetPoint("TOPLEFT", 12, -143)
-    panel.noResults:SetText("没有匹配的坐骑。")
+    panel.noResults:SetPoint("TOPLEFT", 12, -MOUNT_LIST_TOP - 11)
 
     local right = frame(panel, nil, PANEL)
     right:SetPoint("TOPLEFT", left, "TOPRIGHT", 10, 0)
@@ -923,9 +914,6 @@ events:SetScript("OnEvent", function(self, event, argument)
         self:RegisterEvent("PLAYER_MONEY")
         self:RegisterEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
         self:RegisterEvent("COVENANT_CHOSEN")
-        self:RegisterEvent("ZONE_CHANGED")
-        self:RegisterEvent("ZONE_CHANGED_INDOORS")
-        self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
         return
     end
@@ -941,8 +929,6 @@ events:SetScript("OnEvent", function(self, event, argument)
     if event == "NEW_MOUNT_ADDED" then
         catalog = guide.BuildCatalog()
         refreshResults(true)
-    elseif event:match("^ZONE_CHANGED") then
-        if catalogFilters.currentArea then refreshResults() end
     elseif event == "CRITERIA_UPDATE" then
         if (progressChanged or (window.detail and window.detail.report.hasAchievements)) and not self.criteriaPending then
             self.criteriaPending = true

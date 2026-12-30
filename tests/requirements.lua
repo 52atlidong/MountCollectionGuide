@@ -187,8 +187,9 @@ rows[1264643].raw = "商人出售：尤拉妮|n地区：比兹莫搏击俱乐部
 for spell in pairs(guide.MountMetadata) do assert(guide.WeightIndex[spell]) end
 print(("Weight index: %d spells, %d priced mounts"):format(indexed, priced))
 local catalog, byID = guide.BuildCatalog(), {}
-local all = guide.Filter(catalog, "", "missing")
+local all, ownedCount, collectionSize = guide.Filter(catalog, "", "missing")
 assert(#all == #ids - 2 + 1) -- one collected, one temporary, one resolved by item
+assert(ownedCount == 1 and collectionSize == #all + 1)
 for i, m in ipairs(all) do
     byID[m.id] = m
     assert(m.weights == guide.DifficultyWeights[m.spellID] and m.weights.vendor[1] > 0)
@@ -213,9 +214,9 @@ end
 assert(guide.Filter(catalog, "283363", "missing", midnight)[1].id == 92001)
 assert(guide.Filter(catalog, "#777777", "missing")[1].id == 90003)
 assert(#guide.Filter(catalog, "#777777", "missing", midnight) == 0)
-local silvermoon = { expansion = "Midnight", source = "vendor", region = { ids = {[2393] = true}, names = {} } }
+local midnightVendors = { expansion = "Midnight", source = "vendor" }
 for _, query in ipairs({"猎捕手的狂怒", "1297408", "#275660", "构造体瓦诺雷", "252956", "2808"}) do
-    local matches = guide.Filter(catalog, query, "missing", silvermoon)
+    local matches = guide.Filter(catalog, query, "missing", midnightVendors)
     assert(#matches == 1 and matches[1].id == 3032)
 end
 local fury = guide.Detail(byID[3032])
@@ -254,7 +255,7 @@ end
 for _, id in ipairs({1261629, 1261648}) do
     assert(report(id).label == "未知" and not report(id).multiple and get(id, "pvp").title:find("已结束"))
 end
-local exchanges = guide.Filter(catalog, "279396", "missing", {source = "vendor", region = {ids = {[2393] = true}, names = {}}})
+local exchanges = guide.Filter(catalog, "279396", "missing", midnightVendors)
 assert(#exchanges == 6)
 for _, m in ipairs(exchanges) do
     local r = report(m.id)
@@ -295,7 +296,7 @@ MCL_GUIDE_QUEST_DATA = {
 guide.InvalidateQuestLog()
 assert(get(90015, "quest").questID == 76543 and guide.Detail(byID[90015]).locations[1].x == 45)
 assert(get(90004, "quest").questID == 88 and not byID[90004].journal.questPoint)
-assert(#guide.Filter(catalog, "76543", "missing", { source = "quest", region = { ids = {[2339] = true} } }) == 1)
+assert(#guide.Filter(catalog, "76543", "missing", { source = "quest" }) == 1)
 MCL_GUIDE_QUEST_DATA = nil
 guide.InvalidateQuestLog()
 assert(not get(90015, "quest").questID and not byID[90015].journal.questPoint)
@@ -342,7 +343,7 @@ assert(materials.itemID == 259361 and materials.required == 1000 and materials.c
 assert(materials.point.mapID == 2437 and materials.origin:find("白骨卫士") and materials.chance < .44)
 assert(report(eagle).total == 2 and report(eagle).label == "极难" and get(eagle, "treasure").score == 16)
 assert(guide.Filter(catalog, "邪恶精华", "missing", midnight)[1].spellID == eagle)
-assert(guide.Filter(catalog, "259361", "missing", {source = "treasure", region = {ids = {[2437] = true}, names = {}}})[1].spellID == eagle)
+assert(guide.Filter(catalog, "259361", "missing", {source = "treasure"})[1].spellID == eagle)
 local previous = 101
 for _, n in ipairs({0, 500, 900, 999, 1000}) do
     inventory[259361] = n
@@ -505,10 +506,11 @@ do
     assert(covered == 29)
     local sections = guide.SourceSections(byID[spell], guide.Detail(byID[spell]))
     assert(sections[1].rows[1].point == vendor.point and sections[1].rows[1].value:find("56.00, 19.00", 1, true))
-    local options = { source = "vendor", region = { ids = { [84] = true }, names = {} } }
+    local options = { source = "vendor" }
     assert(#guide.Filter({byID[spell]}, "波巴多姆", "missing", options) == 1)
     function UnitFactionGroup() return "Horde" end
-    assert(#guide.Filter({byID[spell]}, "波巴多姆", "missing", options) == 0)
+    assert(#guide.Filter({byID[spell]}, "暴风城", "missing", options) == 0)
+    assert(#guide.Filter({byID[spell]}, "奥格瑞玛", "missing", options) == 1)
     assert(get(spell, "vendor").point.mapID == 85 and get(294568, "vendor").point.mapID == 624)
     function UnitFactionGroup() return "Neutral" end
     assert(not get(spell, "vendor").point and #guide.Detail(byID[spell]).locations == 2)
@@ -562,7 +564,15 @@ assert(get(466012, "renown").state == "unknown" and get(466012, "cost").state ==
 assert(get(312777, "cost").state == "unknown")
 local sub = guide.AchievementCriteria(61584)
 assert(sub[1].achievementID == 77 and sub[2].questID == 88 and sub[3].state == "unknown")
-assert(#guide.Filter(catalog, "老枪安多", "missing", {source = "vendor", region = {names = {}, ids = {[2406] = true}}}) == 1)
+do
+    local vendors = { source = "vendor" }
+    local missing, owned, total = guide.Filter(catalog, "老枪安多", "missing", vendors)
+    local matches, allOwned, allTotal = guide.Filter(catalog, "老枪安多", "all", vendors)
+    assert(owned == 1 and total == #missing + 1 and #matches == total)
+    assert(allOwned == owned and allTotal == total)
+    local annotated, markedOwned, markedTotal = guide.Filter(catalog, "老枪安多", "annotated", vendors)
+    assert(markedOwned == 0 and markedTotal == #annotated and markedTotal < total)
+end
 assert(#guide.Filter(catalog, "229945", "missing") == 1)
 assert(#guide.Filter(catalog, "88", "missing") >= 1)
 function GetCategoryList() return { 1 } end
@@ -732,6 +742,7 @@ assert(not next(card.expanded))
 SlashCmdList.MOUNTCOLLECTIONGUIDE("275660")
 local frame = MountCollectionGuideFrame
 assert(frame.rows[1].mount.id == 3032 and frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
+assert(#frame.rows == 13 and frame.count:GetText() == "已获得 0 / 1 只坐骑")
 function C_Timer.NewTimer(_, callback) callback() end
 local function typeSearch(value)
     frame.search:SetText(value)
@@ -739,9 +750,24 @@ local function typeSearch(value)
 end
 typeSearch("777777")
 assert(frame.rows[1].mount.id == 90003 and frame.expansionMenu.label:GetText() == "资料片 · 全部")
+assert(frame.count:GetText() == "已获得 0 / 1 只坐骑")
+typeSearch("90010")
+assert(frame.count:GetText() == "已获得 1 / 1 只坐骑" and frame.noResults:IsShown())
+assert(frame.noResults:GetText():find("全部获得"))
+frame.filterButtons.all.scripts.OnClick()
+assert(frame.rows[1].mount.id == 90010 and frame.count:GetText() == "已获得 1 / 1 只坐骑")
+frame.filterButtons.missing.scripts.OnClick()
+typeSearch("275660")
+rows[3032].collected = true
+for _, obj in ipairs(widgets) do
+    if obj.scripts.OnEvent then obj.scripts.OnEvent(obj, "NEW_MOUNT_ADDED") end
+end
+assert(frame.count:GetText() == "已获得 1 / 1 只坐骑" and not frame.rows[1].mount)
+assert(frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
 typeSearch("")
 assert(frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
 frame.expansionChosen = true
 typeSearch("777777")
 assert(not frame.rows[1].mount and frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
+assert(frame.count:GetText() == "已获得 0 / 0 只坐骑" and frame.noResults:GetText():find("没有匹配"))
 print(("PASS: %d routes, %d missing mounts, filters, source cards, nested achievements and UI"):format(routes, #all))

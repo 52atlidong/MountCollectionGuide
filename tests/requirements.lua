@@ -101,6 +101,7 @@ methods.Raise, methods.ClearAllPoints, methods.ClearFocus, methods.HighlightText
 
 local root = name .. "/"
 for line in io.lines(root .. name .. ".toc") do
+    line = line:gsub("\r$", "")
     if line:match("%.lua$") then
         local path = root .. line:gsub("\\", "/")
         assert(loadfile(path))(name, guide)
@@ -114,6 +115,9 @@ second.colors.primary[1] = 0
 assert(guide.UI.colors.primary[1] ~= 0)
 MountCollectionGuideDB = { notes = { [90001] = { achievements = { [77] = true } } } }
 guide.InitSavedData()
+-- The optional DB2 audit supplies real journal rows instead of synthetic fixtures.
+local audit = ...
+if type(audit) == "function" then return audit(guide, mount) end
 local routes = 0
 for _, set in ipairs({ guide.Routes, guide.ReferenceRoutes }) do
     for spell, route in pairs(set) do
@@ -163,7 +167,18 @@ for spell in pairs(guide.MidnightItems) do
 end
 mount(92001, 6, "")
 local journalIDs, indexed, priced = {}, 0, 0
+local itemLinks, saddleRoutes, directRewards = 0, 0, 0
 for spell, entry in pairs(guide.WeightIndex) do
+    local data = guide.AcquisitionIndex[spell]
+    assert(data and data.mountID == entry[1] and data.source)
+    if data.saddle then saddleRoutes = saddleRoutes + 1 end
+    if data.items then
+        itemLinks = itemLinks + 1
+        for _, id in ipairs(data.items) do
+            if id == data.rewardItemID then directRewards = directRewards + 1 end
+            inventory[id] = 0
+        end
+    end
     assert(not journalIDs[entry[1]])
     journalIDs[entry[1]] = spell
     local profile = guide.DifficultyWeights[spell]
@@ -179,6 +194,37 @@ for spell, entry in pairs(guide.WeightIndex) do
     if not rows[spell] and spell ~= 1297408 and not guide.TemporaryMounts[spell] then mount(spell, 0, "") end
 end
 assert(indexed == 1716 and priced == 439 and journalIDs[2786] == 1261576)
+for spell in pairs(guide.AcquisitionIndex) do assert(guide.WeightIndex[spell]) end
+assert(itemLinks == 1633 and saddleRoutes == 50 and directRewards == 153)
+inventory[103533] = 0
+inventory[90045] = 0
+rows[24252].raw, rows[60021].raw, rows[73629].raw = "绝版", "绝版", "绝版"
+rows[264058].kind, rows[264058].raw = 3, "商人出售：塔路图|n地区：祖达萨|n价格：5000000金币"
+rows[1257081].kind, rows[1257081].raw = 6, "成就：“至暗之夜”钥石传奇：第一赛季"
+rows[17454].kind, rows[17454].side, rows[17454].raw = 3, 1, "商人出售：米利·羽哨|n地区：丹莫罗|n价格：1金币"
+rows[408655].kind, rows[408655].raw = 3, "商人出售：哈洛维·玛尔|n地区：查拉雷克洞窟|n价格：800|Hcurrency:2003|h|h"
+rows[171616].kind, rows[171616].raw = 3, "商人出售：商人阿兰达|n地区：坠落之月|n价格：20000金币"
+rows[171628].kind, rows[171628].raw = 3, "商人出售：商人达拉克|n地区：霜寒晶壁|n价格：10000金币"
+for _, spell in ipairs({ 242305, 253004, 253005, 253006, 253007, 253008 }) do
+    rows[spell].kind, rows[spell].raw = 3, "商人出售：可敬的托兰|n地区：阿古斯|n阵营：阿古斯防卫军 - 崇拜|n价格：10000金币"
+end
+rows[239013].kind, rows[239013].raw = 3, "商人出售：守备官嘉兰娜|n地区：阿古斯|n价格：625000金币"
+rows[142641].kind, rows[142641].raw = 3, "商人出售：保尔·诺斯|n地区：搏击竞技场|n价格：1500金币"
+rows[230844].kind, rows[230844].raw = 3, "商人出售：奎肯布什|n地区：矿道地铁|n价格：4000金币"
+rows[289639].kind, rows[289639].raw = 2, "任务：完成搏击俱乐部任务线"
+rows[384963].kind, rows[384963].raw = 3, "商人出售：特雷什|n商人出售：泰萨拉什"
+rows[385115].kind, rows[385115].raw = 3, "商人出售：特雷什|n地区：禁忌离岛|n价格：80金币|n商人出售：泰萨拉什|n地区：瓦德拉肯|n价格：80金币"
+for spell, points in pairs(guide.VendorIndex) do
+    assert(guide.AcquisitionIndex[spell] and #points > 0)
+    for _, point in ipairs(points) do
+        assert(point.name and point.mapID > 0 and point.x > 0 and point.x < 100 and point.y > 0 and point.y < 100)
+        assert(not point.entrance or point.hint)
+    end
+end
+rows[100332].kind, rows[100332].side, rows[100332].raw = 6, 1, "成就：联盟精兵II|n分类：评级战场"
+rows[100333].kind, rows[100333].side, rows[100333].raw = 6, 0, "成就：部落精兵II|n分类：评级战场"
+rows[327407].side, rows[327408].side = 1, 0
+rows[318051].raw = "商人出售：文书大师萨洛恩|n地区：炽蓝仙野|n价格：5000|Hcurrency:1813|h|h"
 rows[1264184].kind, rows[1264184].raw = 3, "商人出售：任意时空漫游商人|n价格：5000|Hcurrency:1166|h|h"
 rows[452643].kind, rows[452643].raw = 3, "商人出售：波巴多姆|n地区：塔纳利斯"
 rows[1264643].kind = 7
@@ -205,6 +251,217 @@ local function report(id) return guide.Detail(byID[id]).report end
 local function get(id, kind)
     for _, row in ipairs(report(id).rows) do if row.kind == kind then return row end end
     error(("missing %s on %d"):format(kind, id))
+end
+do
+    local previous, cash, faction, completed = C_Garrison, money, UnitFactionGroup, C_QuestLog.IsQuestFlaggedCompleted
+    money = 105707 * 10000
+    local id, rank = 171616, 0
+    C_Garrison = { GetGarrisonInfo = function(kind) assert(kind == 2) return rank end }
+    local start = get(id, "garrison")
+    assert(start.state == "missing" and start.point.mapID == 539 and start.questID == 34582)
+    assert(get(id, "cost").required == 20000 and get(171628, "cost").required == 10000)
+    assert(get(id, "vendor").point.npcID == 95470 and report(id).complete == 1 and report(id).total == 3)
+    C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 34582 end
+    assert(not get(id, "garrison").point)
+    C_QuestLog.IsQuestFlaggedCompleted = completed
+    local score = report(id).score
+    for n = 1, 3 do
+        rank = n
+        assert(not get(id, "garrison").point and report(id).score < score)
+        score = report(id).score
+        if n < 3 then assert(score > 40 and get(id, "garrison").origin:find("建筑师桌")) end
+    end
+    assert(score == 12 and report(id).complete == 2 and get(171628, "garrison").state == "met")
+    rank = -999
+    assert(report(id).label == "未知" and get(id, "cost").state == "met" and get(id, "vendor").point)
+    rank = nil
+    C_Garrison.HasGarrison = function(kind) return kind ~= 2 end
+    UnitFactionGroup = function() return "Horde" end
+    local horde = guide.Filter(guide.BuildCatalog(), "116667", "missing")[1]
+    local via = {}
+    for _, row in ipairs(guide.Detail(horde).report.rows) do via[row.kind] = row end
+    assert(via.garrison.current == 0 and via.garrison.point.mapID == 525 and via.garrison.questID == 33815)
+    assert(via.vendor.point.mapID == 590 and via.vendor.point.npcID == 95471)
+    C_Garrison, money, UnitFactionGroup = previous, cash, faction
+    assert(report(id).label == "未知" and not guide.TownHallMounts[171626])
+end
+do
+    local map, quest, rep, cash = C_Map.GetBestMapForUnit, C_QuestLog.IsQuestFlaggedCompleted, C_Reputation, money
+    local area, done = 887, false
+    money = 105707 * 10000
+    C_Reputation = { GetFactionDataByID = function() return { reaction = 8 } end }
+    function C_Map.GetBestMapForUnit() return area end
+    function C_QuestLog.IsQuestFlaggedCompleted(id) if id == 47743 then return done end end
+    for _, spell in ipairs({ 242305, 253004, 253005, 253006, 253007, 253008 }) do
+        local step = get(spell, "quest")
+        assert(step.reference and step.questID == 47743 and step.title:find("未完成"))
+        assert(report(spell).label == "未知" and report(spell).complete == 2 and report(spell).total == 3)
+        for _, pos in ipairs({ { 831, 68.1, 56.9 }, { 883, 66.2, 57.8 }, { 886, 56.6, 30.2 } }) do
+            for floor = 0, 1 do
+                area = pos[1] + floor
+                local point = get(spell, "vendor").point
+                assert(point.npcID == 127151 and point.mapID == pos[1] and point.x == pos[2] and point.y == pos[3])
+                assert(guide.Detail(byID[spell]).vendor == point)
+            end
+        end
+    end
+    assert(get(239013, "vendor").point.npcID == 127120 and not report(239013).uncertain)
+    done = -999
+    assert(get(253008, "quest").title:find("进度未知"))
+    done = true
+    assert(report(253008).score == 12 and report(253008).complete == 2)
+    for _, id in ipairs({ 940, 941, 84, -999 }) do
+        area = id
+        local vendor = get(253008, "vendor")
+        assert(not vendor.point and #vendor.choices == 3)
+    end
+    C_Map.GetBestMapForUnit, C_QuestLog.IsQuestFlaggedCompleted, C_Reputation, money = map, quest, rep, cash
+end
+do
+    local id = 408655
+    local major, oldLevel, oldCurrency = C_MajorFactions, level, currency
+    local m = byID[id]
+    assert(m.expansion == "Dragonflight" and m.itemID == 205207)
+    for _, query in ipairs({"峈姆鼹鼠人", "2564", "205207"}) do
+        assert(#guide.Filter({m}, query, "missing", {source = "reputation", expansion = "Dragonflight"}) == 1)
+    end
+    level, currency = 1, 5447
+    local rep, cost, vendor = get(id, "renown"), get(id, "cost"), get(id, "vendor")
+    assert(rep.factionID == 2564 and rep.required == 18 and rep.title:find("还差 17") and rep.origin:find("#989"))
+    assert(cost.currencyID == 2003 and cost.required == 800 and cost.current == 5447 and cost.state == "met")
+    assert(vendor.point.npcID == 202468 and report(id).complete == 1 and report(id).total == 3)
+    assert(#report(id).rows == 3) -- No duplicate journal price or generic reputation action.
+    local start = report(id).score
+    assert(start > 60 and report(id).summary:find("提升名望"))
+    level = 17
+    local last = report(id).score
+    assert(last > 20 and last < start)
+    level = 18
+    assert(report(id).score == 12 and report(id).complete == 2 and get(id, "renown").state == "met")
+    level = -999
+    assert(report(id).label == "未知" and get(id, "vendor").point.npcID == 202468)
+    C_MajorFactions = { GetMajorFactionData = function(factionID)
+        assert(factionID == 2564)
+        return { isUnlocked = false, renownLevel = 18 }
+    end }
+    assert(get(id, "renown").state == "unknown" and report(id).label == "未知")
+    C_MajorFactions = nil
+    assert(get(id, "renown").title:find("峈姆鼹鼠人") and report(id).label == "未知")
+    C_MajorFactions, level, currency = major, oldLevel, oldCurrency
+    for spell, gate in pairs(guide.RenownGates) do
+        local row = get(spell, "renown")
+        assert(not guide.WeightIndex[spell].gate and row.factionID == gate.factionID and row.required == gate.renownLevel)
+    end
+    assert(get(423873, "renown").required == 17 and get(423891, "renown").required == 17)
+    assert(get(423871, "renown").required == 18 and report(423871).summary:find("宝箱"))
+    assert(get(447176, "renown").required == 23 and get(449269, "renown").required == 19)
+    assert(get(1261322, "renown").required == 17 and get(1292668, "renown").required == 10)
+    assert(get(1268924, "renown").reference and report(1268924).label == "未知")
+    C_CovenantSanctumUI = { GetRenownLevel = function() return 45 end }
+    assert(get(334398, "renown").state == "met" and get(334398, "cost").required == 5000)
+    assert(get(353880, "renown").state == "missing" and get(332456, "renown").state == "unknown")
+    assert(not guide.Detail(byID[353875]).sourceKinds.drop and report(353875).total == 1)
+    C_CovenantSanctumUI = nil
+end
+do
+    local race, faction, rep = UnitRace, UnitFactionGroup, C_Reputation
+    local id = 17454
+    assert(byID[id].expansion == "Classic" and get(id, "vendor").point.npcID == 7955)
+    assert(#guide.Filter(catalog, "米利·羽哨", "missing") == 9)
+    assert(#guide.Filter(catalog, "#7955", "missing") == 9)
+    assert(get(id, "reputation").state == "unknown")
+    UnitRace = function() return "人类", "Human" end
+    assert(get(id, "reputation").state == "missing" and report(id).score > 12)
+    C_Reputation = { GetFactionDataByID = function(fid) assert(fid == 54) return { reaction = 8 } end }
+    assert(get(id, "reputation").state == "met" and report(id).score == 12)
+    C_Reputation = rep
+    UnitRace = function() return "侏儒", "Gnome" end
+    assert(get(id, "reputation").state == "met" and report(id).score == 12)
+    guide.SetMerchant(id, false)
+    assert(not get(id, "vendor").point)
+    guide.SetMerchant(id, { name = "自定商人", mapID = 88, x = 14, y = 21 })
+    assert(get(id, "vendor").point.mapID == 88)
+    guide.SetMerchant(id, nil)
+    assert(get(id, "vendor").point.mapID == 27)
+    assert(guide.VendorPoints(1264643)[1].mapID == 500)
+    UnitFactionGroup = function() return "Horde" end
+    assert(guide.VendorPoints(1264643)[1].mapID == 503)
+    UnitRace, UnitFactionGroup = race, faction
+end
+do
+    local race, faction, rep = UnitRace, UnitFactionGroup, C_Reputation
+    local spell, standing, last = 385115, 4, nil
+    local drakes = { 384963, 385115, 385131, 385134, 394216, 394218, 394219, 394220 }
+    local filters = { expansion = "Dragonflight", source = "reputation" }
+    UnitRace = function() return "人类", "Human" end
+    C_Reputation = { GetFactionDataByID = function(id)
+        last = id
+        return { reaction = standing }
+    end }
+    for i, id in ipairs(drakes) do
+        local r = report(id)
+        assert(r.label == "困难" and r.total == 3 and r.complete == 1 and last == 2524)
+        assert(get(id, "reputation").title:find("黑卫营") and get(id, "reputation").required == 8)
+        assert(get(id, "cost").required == (i <= 4 and 80 or 40))
+        assert(#get(id, "vendor").choices == 2)
+    end
+    for _, key in ipairs({ "黑卫营", "暗爪营", "#2523", "#2524" }) do
+        assert(#guide.Filter(catalog, key, "missing", filters) == 8)
+    end
+    assert(guide.Filter(catalog, "198811", "missing", filters)[1].spellID == spell)
+    assert(guide.Filter(catalog, "198810", "missing", filters)[1].spellID == 385134)
+    local first = report(spell).score
+    UnitFactionGroup = function() return "Horde" end
+    standing = 7
+    assert(get(spell, "reputation").title:find("暗爪营") and last == 2523)
+    assert(report(spell).score < first and report(spell).score > 20)
+    standing = 8
+    assert(report(spell).score == 12 and report(spell).complete == 2)
+    standing = -999
+    assert(report(spell).label == "未知" and get(spell, "reputation").state == "unknown")
+    UnitFactionGroup = function() return "Neutral" end
+    last = nil
+    assert(report(spell).label == "未知" and not last)
+    UnitRace = function() return "龙希尔", "Dracthyr" end
+    assert(get(spell, "reputation").state == "met" and report(spell).score == 12 and not last)
+    UnitRace = function() return nil end
+    assert(report(spell).label == "未知")
+    UnitRace, UnitFactionGroup, C_Reputation = race, faction, rep
+end
+do
+    for id = 65637, 65646 do
+        assert(get(id, "reputation").required == 8 and get(id, "achievement").state == "missing")
+        local costs = {}
+        for _, row in ipairs(report(id).rows) do
+            if row.kind == "cost" then costs[row.currencyID or row.costType] = row.required end
+        end
+        assert(costs[241] == 5 and costs.gold == 500)
+    end
+    assert(get(63232, "cost").required == 100 and get(63232, "reputation").factionID == 72)
+    assert(get(88741, "reputation").factionID == 1177 and get(88741, "vendor").point.npcID == 47328)
+    assert(get(88741, "cost").required == 200)
+    assert(get(230987, "reputation").factionID == 1859 and not guide.Detail(byID[230987]).showMerchant)
+    assert(get(113199, "reputation").factionID == 1271 and get(113199, "vendor").point.npcID == 58414)
+    for _, id in ipairs({ 332245, 332248, 340503, 342667 }) do
+        assert(get(id, "reputation").required == 7 and get(id, "cost").required == 5000)
+        assert(get(id, "vendor").point.mapID == 1565)
+        local fees = {}
+        for _, row in ipairs(report(id).rows) do if row.currencyID then fees[row.currencyID] = row.required end end
+        assert(fees[1885] == ((id == 332245 or id == 340503) and 5 or nil))
+    end
+end
+do
+    local previous = covenant
+    covenant = 4
+    assert(#guide.Filter(catalog, "阿提库斯", "missing") == 4)
+    for spell in pairs(guide.Stitchmasters) do
+        assert(get(spell, "vendor").point.mapID == 1698)
+        assert(get(spell, "reputation").state == "missing" and get(spell, "cost").title:find("5000"))
+    end
+    covenant = 3
+    assert(not guide.Detail(byID[336064]).showMerchant and not guide.Detail(byID[312777]).showMerchant)
+    covenant = previous
+    assert(get(312777, "vendor").point.npcID == 171973)
 end
 local midnight = { expansion = "Midnight" }
 for spell, itemID in pairs(guide.MidnightItems) do
@@ -249,14 +506,86 @@ assert(report(90001).label == "未知" and get(90001, "achievement").reference)
 for _, id in ipairs({90002, 90007, 90014, 25863}) do
     assert(report(id).label == "绝版" and not byID[id].locationHint)
 end
+do
+    local getInfo, faction, cash = GetAchievementInfo, UnitFactionGroup, money
+    local oldRank
+    function GetAchievementInfo(id, index)
+        if id == 11565 or id == 11566 then
+            if oldRank == -1 then return nil end
+            return id, "第 3 赛季", 0, id == oldRank
+        end
+        return getInfo(id, index)
+    end
+    money = 6357 * 10000
+    for _, id in ipairs({142641, 230844, 289639}) do
+        local m = byID[id]
+        local detail = guide.Detail(m)
+        local cards, notes = guide.SourceSections(m, detail)
+        assert(detail.report.label == "绝版" and get(id, "legacy").title:find("搏击俱乐部"))
+        assert(not detail.showMerchant and not detail.vendor and not detail.route and #detail.locations == 0)
+        assert(#cards == 1 and cards[1].kind == "legacy" and notes == "" and not cards[1].rows[1].point)
+        assert(#guide.Filter({m}, "", "missing", {source = "vendor"}) == 0)
+        assert(#guide.Filter({m}, "", "missing", {source = "legacy"}) == 1)
+    end
+    assert(#guide.Filter(catalog, "98405", "missing", {source = "legacy"}) == 1)
+    assert(not get(25863, "legacy").title:find("搏击俱乐部"))
+    inventory[98405] = 1
+    assert(get(142641, "learn").itemID == 98405 and not report(142641).unavailable)
+    inventory[98405] = 0
+    for _, rank in ipairs({11565, 11566, -1}) do
+        oldRank = rank
+        UnitFactionGroup = function() return rank == 11566 and "Horde" or "Alliance" end
+        local m = guide.Filter(guide.BuildCatalog(), "142403", "missing")[1]
+        local d = guide.Detail(m)
+        assert(d.report.label == "未知" and d.showMerchant and d.report.summary:find("补购"))
+        assert(#d.report.rows == 1 and d.report.rows[1].point.npcID == (rank == 11566 and 68364 or 68363))
+        local cards = guide.SourceSections(m, d)
+        assert(cards[1].rows[1].value:find("补购") and cards[1].rows[2].point)
+    end
+    GetAchievementInfo, UnitFactionGroup, money = getInfo, faction, cash
+end
 for _, id in ipairs({90017, 90018}) do
     assert(report(id).label == "未知" and byID[id].locationHint == "测试地区")
+end
+do
+    local info, race, class = GetAchievementInfo, UnitRace, UnitClass
+    GetAchievementInfo = function(id) return id, "旧赛季成就", 0, false end
+    for spell in pairs(guide.RetiredSources) do
+        local d = guide.Detail(byID[spell])
+        assert(d.report.label == "绝版" and not d.showMerchant and #d.locations == 0, spell)
+        assert(not get(spell, "legacy").title:find("安其拉"))
+    end
+    inventory[90045] = 1
+    assert(report(129552).label == "未知" and get(129552, "vendor").point.npcID == 66973)
+    inventory[90045] = 0
+    assert(report(1262840).label == "绝版" and not report(1266211).unavailable)
+    for spell in pairs(guide.LimitedSources) do
+        assert(report(spell).label == "未知" and not report(spell).unavailable, spell)
+    end
+    assert(get(441324, "vendor").point.mapID == 627)
+    for spell, kind in pairs(guide.ReplacementSources) do
+        local d = guide.Detail(byID[spell])
+        assert(d.sourceKinds[kind] and not d.showMerchant and #d.locations == 0, spell)
+        if kind == "unreleased" then
+            assert(d.report.label == "未开放")
+        elseif kind ~= "class" then
+            assert(not d.report.unavailable and get(spell, kind).state == "action", spell)
+        end
+    end
+    assert(#guide.Filter(catalog, "19902", "missing", {source = "blackmarket"}) == 1)
+    assert(#report(264058).rows == 1 and get(264058, "blackmarket").title:find("竞拍"))
+    UnitRace = function() return "德莱尼", "Draenei" end
+    UnitClass = function() return "圣骑士", "PALADIN" end
+    assert(get(73629, "faction").state == "met" and not report(73629).unavailable)
+    GetAchievementInfo, UnitRace, UnitClass = info, race, class
 end
 for _, id in ipairs({1261629, 1261648}) do
     assert(report(id).label == "未知" and not report(id).multiple and get(id, "pvp").title:find("已结束"))
 end
 local exchanges = guide.Filter(catalog, "279396", "missing", midnightVendors)
-assert(#exchanges == 6)
+assert(#exchanges == 8)
+assert(#guide.Filter(catalog, "279396", "missing", {source = "vendor"}) == 22)
+assert(get(1257081, "cost").itemID == 279396 and get(1257081, "achievement").reference)
 for _, m in ipairs(exchanges) do
     local r = report(m.id)
     assert(m.locationHint == "银月城" and r.label == "未知" and r.score > 100)
@@ -374,11 +703,12 @@ assert(get(1253938, "material").required == 150)
 inventory[260531] = 150
 assert(report(1253938).score == 14)
 assert(report(1261583).summary:find("闪电") and report(1260354).summary:find("菌丝锣"))
-assert(get(1297404, "achievement").achievementID == 63333 and report(1297404).score == 0)
+assert(get(1297404, "achievement").achievementID == 63333 and report(1297404).uncertain)
+assert(get(1297404, "delivery").itemID == 275657)
 account = false
 assert(report(1297404).score == 88 and report(1297405).score == 94 and report(1297407).score == 78)
 account = true
-assert(report(288587).score > report(142641).score)
+assert(get(288587, "cost").score > get(17454, "cost").score)
 assert(get(447151, "cost").required == 900 and get(447151, "cost").origin:find("225557"))
 assert(guide.Filter(catalog, "225557", "missing")[1].spellID == 447151)
 assert(get(374048, "renown").required == 25)
@@ -425,6 +755,7 @@ do
     rank = 5
     assert(get(347251, "rank").required == 6 and lastID == 2472)
     assert(get(34896, "reputation").origin:find("#941"))
+    assert(get(88741, "reputation").factionID == 1178 and guide.VendorPoints(88741)[1].npcID == 48531)
     function UnitFactionGroup() return "Neutral" end
     assert(report(spell).label == "未知" and report(34896).label == "未知")
     money, UnitFactionGroup, C_GossipInfo = originalMoney, originalFaction, nil
@@ -486,6 +817,46 @@ assert(partial.score == 24 and partial.total == 1 and partial.complete == 0)
 assert(report(90001).label == "未知" and calls == 6)
 account, GetAchievementCriteriaInfo = true, originalCriteria
 guide.InvalidateAchievementProgress()
+do
+    local id, oldCurrency = 318051, currency
+    local num, info = GetAchievementNumCriteria, GetAchievementInfo
+    local shows = 0
+    function GetAchievementNumCriteria() return 7 end
+    function GetAchievementCriteriaInfo(_, i) return "演出" .. i, 1, i <= shows, 0, 1 end
+    currency, account = 40974, false
+    local mount = byID[id]
+    assert(mount.itemID == 180748 and mount.expansion == "Shadowlands")
+    local options = { expansion = "Shadowlands", source = "vendor" }
+    for _, query in ipairs({"180748", "14353", "163714", "文书大师萨洛恩"}) do
+        assert(guide.Filter({mount}, query, "missing", options)[1] == mount)
+    end
+    local detail = guide.Detail(mount)
+    local first, target = detail.report, get(id, "vendor").point
+    assert(not detail.sourceKinds.reputation and not first.multiple)
+    assert(first.total == 3 and first.complete == 1 and #first.rows == 3 and first.score == 70)
+    assert(first.score == mount.difficulty and get(id, "achievement").achievementID == 14353)
+    assert(get(id, "cost").currencyID == 1813 and get(id, "cost").required == 5000)
+    assert(target.mapID == 1565 and target.x == 43.1 and target.y == 47.1)
+    assert(get(id, "vendor").origin:find("/targetexact 文书大师萨洛恩"))
+    local link = guide.SourceSections(mount, detail)[1].rows[1]
+    assert(link.point == target and link.value:find("43.10, 47.10", 1, true))
+    shows = 4
+    guide.InvalidateAchievementProgress()
+    assert(get(id, "achievement").progress == 4/7 and report(id).score < first.score)
+    account = true
+    assert(not personal and report(id).complete == 2 and report(id).score == 12)
+    function GetAchievementInfo() return nil end
+    assert(report(id).label == "未知" and get(id, "achievement").title:find("炽蓝仙野的舞台"))
+    GetAchievementInfo, GetAchievementNumCriteria, GetAchievementCriteriaInfo = info, num, originalCriteria
+    guide.InvalidateAchievementProgress()
+    currency = oldCurrency
+    guide.SetMerchant(id, false)
+    assert(not get(id, "vendor").point)
+    guide.SetMerchant(id, { name = "自定商人", mapID = 88, x = 14, y = 21 })
+    assert(get(id, "vendor").point.mapID == 88)
+    guide.SetMerchant(id, nil)
+    assert(get(466012, "vendor").point.npcID == 235621 and not get(90016, "vendor").point)
+end
 do
     local num = GetAchievementNumCriteria
     local region, progress, nextReset = 5, 3, 1801094400 - 4 * 604800
@@ -594,9 +965,53 @@ function GetCategoryNumAchievements() return 1 end
 guide.StartAchievementIndex(noop)
 assert(get(90011, "achievement").achievementID == 1234)
 guide.SetAchievement(1261298, 61584, true)
-assert(#report(1261298).rows == 1 and report(1261298).rows[1].manual)
+assert(#report(1261298).rows == 2 and report(1261298).rows[1].manual)
+assert(get(1261298, "delivery").itemID == 257145)
 guide.SetAchievement(1261298, 61584, false)
 assert(not report(1261298).rows[1].manual)
+do
+    local horse, wolf = 100332, 100333
+    local playerSide, oldAccount, oldPersonal = UnitFactionGroup, account, personal
+    account, personal = true, false
+    local result = report(horse)
+    local clue = get(horse, "achievement")
+    assert(clue.achievementID == 5823 and clue.reference and clue.origin:find("其他角色"))
+    assert(result.label == "未知" and result.complete == 1 and result.summary:find("邪气鞍座"))
+    assert(get(horse, "cost").itemID == 103533 and get(horse, "cost").state == "unknown")
+    assert(get(horse, "vendor").point.mapID == 84 and get(horse, "vendor").point.x == 77)
+    assert(get(wolf, "achievement").achievementID == 5824 and get(wolf, "vendor").point.mapID == 85)
+    assert(get(327407, "vendor").point.npcID == 73190 and get(327408, "vendor").point.npcID == 73151)
+    assert(#guide.Filter(catalog, "邪气鞍座", "missing") == 50)
+    assert(#guide.Filter(catalog, "103533", "missing", {source = "vendor"}) == 50)
+    assert(guide.Filter(catalog, "70909", "missing")[1].spellID == horse)
+    account, inventory[103533] = false, 1
+    assert(report(horse).score == 12 and get(horse, "cost").state == "met")
+    assert(get(horse, "achievement").reference and report(horse).complete == 2 and report(horse).total == 3)
+    assert(get(wolf, "faction").state == "missing")
+    UnitFactionGroup = function() return "Horde" end
+    assert(get(horse, "faction").state == "missing" and report(wolf).score == 12)
+    inventory[103533], UnitFactionGroup, account, personal = 0, playerSide, oldAccount, oldPersonal
+
+    local held, scans = 70909, 0
+    C_Container = {
+        GetContainerNumSlots = function(bag) return bag == 0 and 1 or 0 end,
+        GetContainerItemID = function() scans = scans + 1 return held end,
+    }
+    assert(get(horse, "learn").itemID == 70909 and report(horse).score == 3 and scans == 1)
+    held = -999
+    guide.InventoryEvent("BAG_UPDATE_DELAYED")
+    assert(report(horse).label == "未知" and scans == 2)
+    held = 257145
+    guide.InventoryEvent("BAG_UPDATE_DELAYED")
+    assert(get(1261298, "learn").itemID == held and scans == 3)
+    C_Container = nil
+    guide.InventoryEvent("BAG_UPDATE_DELAYED")
+    assert(report(90005).uncertain and get(90005, "delivery").state == "unknown")
+    for _, mountInfo in ipairs(all) do
+        local r = report(mountInfo.id)
+        assert(r.label ~= "已满足", mountInfo.id)
+    end
+end
 -- Simulate switching characters with the guide closed. Never save shared storage per character.
 do
     local playerGUID, realm, now = "A", "一区", 1800000000
@@ -647,6 +1062,43 @@ do
     playerGUID, realm, bankedEssence = "B", "二区", 0
     assert(get(eagle, "material").inventory.otherCount == 570)
     assert(MountCollectionGuideDB.notes[90001].achievements[77])
+    local currencyInfo, previousCurrency = C_CurrencyInfo.GetCurrencyInfo, currency
+    local ledger = { B = { label = "收藏者-二区", currencies = { [1813] = { quantity = 99999 } } } }
+    for i = 1, 25 do
+        ledger["alt" .. i] = { label = ("角色%02d-一区"):format(i),
+            currencies = { [1813] = { quantity = i == 1 and 3241 or 999, updated = now } } }
+    end
+    ledger.zero = { label = "空角色-一区", currencies = { [1813] = { quantity = 0 } } }
+    ledger.unknown = { label = "未记录-一区" }
+    MountCollectionGuideDB.inventory = ledger
+    function C_CurrencyInfo.GetCurrencyInfo() return { quantity = currency, isAccountWide = false } end
+    currency = 1700
+    local overview = guide.AnimaOverview()
+    assert(#overview.rows == 28 and overview.known == 27 and overview.total == 3241 + 1700 + 24 * 999)
+    assert(overview.boxes == 4 and overview.rows[2].current and overview.rows[27].quantity == 0)
+    assert(overview.rows[28].quantity == nil)
+    SlashCmdList.MOUNTCOLLECTIONGUIDE("心能")
+    local panel = MountCollectionGuideAnima
+    assert(not MountCollectionGuideFrame and panel:IsShown() and panel.rows[1][1]:GetText() == "角色01-一区")
+    panel.scripts.OnMouseWheel(panel, -1)
+    panel.nextPage.scripts.OnClick()
+    assert(panel.page:GetText():find("第 3 / 3 页") and not panel.rows[9][1]:IsShown())
+    panel.onlyBoxes.scripts.OnClick(panel.onlyBoxes)
+    assert(panel.page:GetText():find("符合条件 2 个角色") and not panel.rows[3][1]:IsShown())
+    panel.search:SetText("二区")
+    panel.search.scripts.OnTextChanged(panel.search, true)
+    assert(panel.rows[1][1]:GetText() == "收藏者-二区" and not panel.rows[2][1]:IsShown())
+    currency = 0
+    handler("CURRENCY_DISPLAY_UPDATE")
+    assert(ledger.B.currencies[1813].quantity == 0 and ledger.B.currencies[1813].covenantID == covenant)
+    assert(panel.empty:GetText() ~= "")
+    currency = -999
+    assert(guide.AnimaOverview().known == 26)
+    panel:Hide()
+    SlashCmdList.MOUNTCOLLECTIONGUIDE("anima")
+    assert(panel:IsShown() and panel.rows[1][1]:IsShown() and not panel.onlyBoxes.active)
+    panel:Hide()
+    C_CurrencyInfo.GetCurrencyInfo, currency, MountCollectionGuideDB.inventory = currencyInfo, previousCurrency, saved
 end
 function GetServerExpansionLevel() return 10 end
 assert(guide.CurrentExpansion() == "TWW")
@@ -726,11 +1178,9 @@ end
 MapCanvasDataProviderMixin = {}
 function CreateFromMixins() return {} end
 assert(guide.MarkMap(marked):find("已在地图标记") and pin.y == marked.y / 100)
-do
-    function GetCurrentRegion() return 5 end
-    function GetServerTime() return 1801094400 - 4 * 604800 - 3600 end
-    C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return 3600 end }
-    SlashCmdList.MOUNTCOLLECTIONGUIDE("1264184")
+local function checkVendorMarker(query, expectedMap, x, y)
+    SlashCmdList.MOUNTCOLLECTIONGUIDE(query)
+    waypoint, pin = nil, nil
     function C_Map.CanSetUserWaypointOnMap() return true end
     for _, button in ipairs(widgets) do
         local row = button.parent
@@ -739,11 +1189,72 @@ do
             break
         end
     end
-    assert(mapID == 84 and waypoint.position.x == .56 and waypoint.position.y == .19)
+    assert(mapID == expectedMap and waypoint.position.x == x / 100 and waypoint.position.y == y / 100)
     function C_Map.CanSetUserWaypointOnMap() return false end
     local link = MountCollectionGuideFrame.view.sourceCards.vendor.rows[1]
     link.scripts.OnClick(link)
-    assert(pin.x == .56 and pin.y == .19)
+    assert(pin.x == x / 100 and pin.y == y / 100)
+end
+checkVendorMarker("17454", 27, 56.2, 46.2)
+checkVendorMarker("205207", 2133, 56.5, 55.6)
+checkVendorMarker("116655", 582, 30, 34.4)
+function C_Map.CanSetUserWaypointOnMap() return true end
+for _, button in ipairs(widgets) do
+    local row = button.parent
+    if row and row.quest == button and button:IsShown() and row:IsShown() and button.label:GetText() == "标记起点" then
+        button.scripts.OnClick()
+        break
+    end
+end
+assert(mapID == 539 and waypoint.position.x == .27 and waypoint.position.y == .08)
+function C_Map.CanSetUserWaypointOnMap() return false end
+do
+    local choices, previous = {}, MenuUtil
+    MenuUtil = { CreateContextMenu = function(_, build)
+        build(nil, { CreateTitle = function() end, CreateButton = function(_, label, callback)
+            assert(label ~= "")
+            choices[#choices + 1] = callback
+        end })
+    end }
+    SlashCmdList.MOUNTCOLLECTIONGUIDE("384963")
+    for _, button in ipairs(widgets) do
+        local row = button.parent
+        if row and row.quest == button and button:IsShown() and row:IsShown() and button.label:GetText() == "选择地点" then
+            button.scripts.OnClick(button)
+            break
+        end
+    end
+    assert(#choices == 2)
+    function C_Map.CanSetUserWaypointOnMap() return true end
+    choices[1]()
+    assert(mapID == 2151)
+    choices[2]()
+    assert(mapID == 2112)
+    MenuUtil = previous
+end
+checkVendorMarker("318051", 1565, 43.1, 47.1)
+do
+    local map, area = C_Map.GetBestMapForUnit, 887
+    function C_Map.GetBestMapForUnit() return area end
+    checkVendorMarker("253008", 886, 56.6, 30.2)
+    area = 883
+    for _, obj in ipairs(widgets) do
+        if obj.scripts.OnEvent then obj.scripts.OnEvent(obj, "ZONE_CHANGED_NEW_AREA") end
+    end
+    assert(MountCollectionGuideFrame.detail.vendor.mapID == 883)
+    checkVendorMarker("253008", 883, 66.2, 57.8)
+    area = 832
+    checkVendorMarker("253008", 831, 68.1, 56.9)
+    checkVendorMarker("239013", 831, 43.26, 74.43)
+    C_Map.GetBestMapForUnit = map
+end
+checkVendorMarker("100332", 84, 77, 65.9)
+checkVendorMarker("100333", 85, 41.7, 73.2)
+do
+    function GetCurrentRegion() return 5 end
+    function GetServerTime() return 1801094400 - 4 * 604800 - 3600 end
+    C_DateAndTime = { GetSecondsUntilWeeklyReset = function() return 3600 end }
+    checkVendorMarker("1264184", 84, 56, 19)
     GetCurrentRegion, GetServerTime, C_DateAndTime = nil, nil, nil
 end
 WorldMapFrame = nil
@@ -793,8 +1304,56 @@ assert(frame.count:GetText() == "已获得 1 / 1 只坐骑" and not frame.rows[1
 assert(frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
 typeSearch("")
 assert(frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
-frame.expansionChosen = true
+-- Recreate the UI with only SavedVariables carried over for filter choices.
+local function reloadGuide()
+    frame:Hide()
+    guide.InitSavedData()
+    assert(loadfile(root .. "Interface.lua"))(name, guide)
+    SlashCmdList.MOUNTCOLLECTIONGUIDE("")
+    frame = MountCollectionGuideFrame
+end
+local function choose(control, label)
+    local choices = {}
+    MenuUtil = { CreateContextMenu = function(_, build)
+        build(nil, { CreateTitle = noop, CreateRadio = function(_, title, _, selectOption)
+            choices[title] = selectOption
+        end })
+    end }
+    control.scripts.OnClick(control)
+    MenuUtil = nil
+    assert(choices[label])()
+end
+choose(frame.expansionMenu, "至暗之夜")
+reloadGuide()
 typeSearch("777777")
 assert(not frame.rows[1].mount and frame.expansionMenu.label:GetText() == "资料片 · 至暗之夜")
 assert(frame.count:GetText() == "已获得 0 / 0 只坐骑" and frame.noResults:GetText():find("没有匹配"))
+typeSearch("")
+choose(frame.expansionMenu, "暗影国度")
+choose(frame.sourceMenu, "商人购买")
+guide.SetFavorite(318051, true)
+frame.filterButtons.favorites.scripts.OnClick()
+reloadGuide()
+assert(frame.filterButtons.favorites.active and frame.expansionMenu.label:GetText() == "资料片 · 暗影国度")
+assert(frame.sourceMenu.label:GetText() == "来源 · 商人购买")
+assert(frame.rows[1].mount.id == 318051 and frame.count:GetText() == "已获得 0 / 1 只坐骑")
+choose(frame.expansionMenu, "全部")
+choose(frame.sourceMenu, "全部")
+frame.filterButtons.all.scripts.OnClick()
+reloadGuide()
+assert(frame.filterButtons.all.active and frame.expansionMenu.label:GetText() == "资料片 · 全部")
+assert(frame.sourceMenu.label:GetText() == "来源 · 全部")
+frame.filterButtons.missing.scripts.OnClick()
+choose(frame.expansionMenu, "跟随当前资料片")
+typeSearch("777777")
+assert(frame.expansionMenu.label:GetText() == "资料片 · 全部")
+assert(MountCollectionGuideDB.filters.expansion == "current")
+function GetServerExpansionLevel() return 10 end
+reloadGuide()
+assert(frame.search:GetText() == "" and frame.expansionMenu.label:GetText() == "资料片 · 地心之战")
+MountCollectionGuideDB.filters = { tab = "annotated", expansion = "obsolete", source = "obsolete" }
+reloadGuide()
+assert(frame.filterButtons.missing.active and frame.expansionMenu.label:GetText() == "资料片 · 地心之战")
+assert(frame.sourceMenu.label:GetText() == "来源 · 全部" and guide.IsFavorite(318051))
+assert(MountCollectionGuideDB.notes[90001].achievements[77] and MountCollectionGuideDB.inventory.A)
 print(("PASS: %d routes, %d missing mounts, filters, source cards, nested achievements and UI"):format(routes, #all))

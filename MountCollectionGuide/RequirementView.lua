@@ -23,8 +23,15 @@ local function createRow(card, callbacks)
         elseif row.questID or row.questName then callbacks.quest(row.questID, row.questName) end
     end
     row.link:SetScript("OnClick", open)
-    row.quest = ui.Button(row, { text = "查看任务", size = "xs", width = 84, variant = "outline", onClick = function()
-        if row.point then callbacks.mark(row.point) else open() end
+    row.quest = ui.Button(row, { text = "查看任务", size = "xs", width = 84, variant = "outline", onClick = function(self)
+        if row.choices then
+            MenuUtil.CreateContextMenu(self, function(_, menu)
+                menu:CreateTitle("选择商人位置")
+                for _, point in ipairs(row.choices) do
+                    menu:CreateButton(guide.LocationText(point, true), function() callbacks.mark(point) end)
+                end
+            end)
+        elseif row.point then callbacks.mark(row.point) else open() end
     end })
     row.quest:SetPoint("TOPRIGHT", 0, -8)
     row.note = ui.Label(row, { font = "GameFontHighlightSmall", color = colors.mutedForeground })
@@ -54,13 +61,14 @@ end
 local function bind(card, row, item, depth, key, expanded, canExpand, y)
     row.key, row.id = key, item.achievementID
     row.questID, row.questName = item.questID, item.questName
-    row.itemID, row.point = item.itemID, item.point
+    row.itemID, row.point, row.choices = item.itemID, item.point, item.choices
     local isQuest = row.questID ~= nil or row.questName ~= nil
-    local hasAction = isQuest or row.point ~= nil
+    local hasAction = isQuest or row.point ~= nil or row.choices ~= nil
     local linked = row.id ~= nil or isQuest or row.itemID ~= nil
     row.quest:SetShown(hasAction)
-    local marker = item.kind == "vendor" and "标记商人" or "标记地点"
-    row.quest.label:SetText(row.point and marker or (row.questID and "查看任务" or "搜索任务"))
+    local marker = item.markerLabel or (item.kind == "vendor" and "标记商人" or "标记地点")
+    if row.point and row.point.entrance then marker = "标记入口" end
+    row.quest.label:SetText(row.choices and "选择地点" or (row.point and marker) or (row.questID and "查看任务" or "搜索任务"))
     row:ClearAllPoints()
     row:SetPoint("TOPLEFT", 12 + depth * 14, y)
     row:SetPoint("TOPRIGHT", -12, y)

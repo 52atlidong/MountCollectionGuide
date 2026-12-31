@@ -31,6 +31,8 @@ local function effort(row, weights)
                 return math.min(95, 12 + 22 * math.log(work) / math.log(10)), reason
             end
             return row.weight * (.25 + .75 * math.sqrt(gap)), reason
+        elseif row.kind == "garrison" then
+            return 32 + 30 * gap, "自建路线需将德拉诺要塞升至 3 级"
         elseif row.kind == "cost" then
             local full = weights[row.costType .. "Weight"] or guide.PriceWeight(row.costType, row.required, row.currencyID)
             return 8 + (full - 8) * gap, ("%s还差 %d"):format(row.resource, missing)
@@ -69,7 +71,7 @@ function guide.RateRequirements(report, mount)
         local score, why, basis = effort(row, mount.weights)
         row.score = score and math.floor(score + .5)
         if row.state == "unavailable" then
-            row.label, row.tone = mount.temporary and "临时坐骑" or "绝版", "destructive"
+            row.label, row.tone = mount.temporary and "临时坐骑" or (report.unreleased and "未开放" or "绝版"), "destructive"
         elseif row.reference then
             row.label, row.tone = "仅供参考", "muted"
         elseif score == 0 then
@@ -88,8 +90,12 @@ function guide.RateRequirements(report, mount)
     end
     report.complete, report.total = complete, complete + pending + unknown
     if report.unavailable then
-        report.score, report.label, report.tone = 115, mount.temporary and "临时坐骑" or "绝版", "destructive"
-        report.summary = mount.temporary and "仅供临时使用，无法永久获得" or "绝版坐骑"
+        report.score, report.label, report.tone = 115, mount.temporary and "临时坐骑" or (report.unreleased and "未开放" or "绝版"), "destructive"
+        report.summary = mount.temporary and "仅供临时使用，无法永久获得" or (report.unreleased and "未确认正式开放" or "绝版坐骑")
+    elseif report.alternative then
+        report.showLocation = true
+        report.score, report.label, report.tone = 101, "多来源", "muted"
+        report.summary = report.alternative
     elseif report.uncertain then
         report.showLocation = true
         report.score, report.label, report.tone = 101, "未知", "muted"

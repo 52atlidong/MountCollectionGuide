@@ -20,7 +20,7 @@ guide.ReferenceRoutes = {
     [41517] = { factionID = 1015, gold = 200, standing = 8 },
     [43927] = { factionID = 942, gold = 1600, standing = 8 },
     [66906] = { currencyID = 241, amount = 100 },
-    [88741] = { factionBySide = { Horde = 1177, Alliance = 1178 }, standing = 8 },
+    [88741] = { factionBySide = { Horde = 1178, Alliance = 1177 }, standing = 8, currencyID = 391, amount = 200 },
     [92232] = { factionID = 1178, currencyID = 391, amount = 165, standing = 8 },
     [100333] = { achievementID = 5824, achievementReward = true },
     [102346] = { currencyID = 515, amount = 180 },
@@ -120,7 +120,8 @@ guide.ReferenceRoutes = {
     [439138] = { achievementID = 19574, achievementReward = true },
     [441325] = { costItemID = 211409, amount = 25 },
     [447160] = { achievementID = 40097, achievementReward = true },
-    [447176] = { factionID = 2594, renownLevel = 19, currencyID = 2815, amount = 11375 },
+    -- Retail RenownRewards #1370. Rank 19 unlocks the ground mount #2209.
+    [447176] = { factionID = 2594, factionName = "邃渊协盟", renownLevel = 23, currencyID = 2815, amount = 11375 },
     [447190] = { achievementID = 40232, achievementReward = true },
     [448934] = { achievementID = 41201, achievementReward = true },
     [452779] = { achievementID = 40438, achievementReward = true },
@@ -199,6 +200,15 @@ guide.ReferenceRoutes = {
     [1296760] = timelostSaddle,
     [1297427] = { achievementID = 63264, currencyID = 3316, amount = 15 },
 }
+
+-- Retail season 2. The journal still names the expired achievement on the
+-- original colours. Only these verified mounts share the current exchange.
+for _, spell in ipairs({
+    316637, 340068, 358319, 359407, 334482, 387231, 406637, 422486, 434462,
+    458335, 1217235, 1221694, 1246781, 1245517, 1257058, 1257081,
+}) do
+    guide.ReferenceRoutes[spell] = timelostSaddle
+end
 
 -- Gates of Ahn’Qiraj event (Mounts_ManualMeta.lua).
 guide.LegacyMounts = { [25863] = true, [26655] = true, [26656] = true }

@@ -22,7 +22,9 @@ function guide.InitSavedData()
     if type(MountCollectionGuideDB) ~= "table" then MountCollectionGuideDB = {} end
     local db = MountCollectionGuideDB
     if type(db.notes) ~= "table" then db.notes = {} end
+    if type(db.filters) ~= "table" then db.filters = {} end
     guide.notes = db.notes
+    guide.savedFilters = db.filters
 end
 
 local function notesFor(mountID)
@@ -246,6 +248,19 @@ local function getJournal(mount)
 end
 
 local function journalAchievementIDs(mount, journal)
+    local entry = mount.acquisition
+    if entry and entry.achievementID then
+        journal.achievementIDs[entry.achievementID] = true
+        if entry.rewardItemID and entry.items and not mount.route then
+            for _, item in ipairs(entry.items) do
+                if item == entry.rewardItemID then
+                    journal.rewardAchievementID = entry.achievementID
+                    journal.sourceKinds.achievement = true
+                    return journal.achievementIDs
+                end
+            end
+        end
+    end
     if achievementIndex and not journal.achievementsResolved then
         journal.achievementsResolved = true
         if not (mount.route and mount.route.achievementReward) then
@@ -337,6 +352,22 @@ local function catalogIDs()
     return ids, extraItems
 end
 
+local function saddleRoute(entry, faction)
+    if not entry or not entry.saddle then return end
+    local side = entry.saddle
+    if side == "journal" then
+        side = faction == 0 and "Horde" or (faction == 1 and "Alliance")
+        if not side and UnitFactionGroup then
+            local ok, playerSide = pcall(UnitFactionGroup, "player")
+            side = ok and guide.Read(playerSide, "string")
+        end
+    end
+    return {
+        costItemID = 103533, tokenName = "邪气鞍座", amount = 1,
+        vendor = guide.SaddleVendors[side], saddle = true, tokenAchievementID = entry.achievementID,
+    }
+end
+
 function guide.BuildCatalog()
     local mounts = {}
     local rewardNames = {}
@@ -349,17 +380,20 @@ function guide.BuildCatalog()
         if ok then
             name = name or ""
             spellID = guide.Read(spellID, "number")
-            local route = guide.Routes[spellID]
+            local acquisition = guide.AcquisitionIndex and guide.AcquisitionIndex[spellID]
+            local side = guide.Read(factionSpecific, "boolean") and guide.Read(faction, "number") or nil
+            local route = guide.Routes[spellID] or saddleRoute(acquisition, side)
             local entry = guide.WeightIndex[spellID]
             local sideGate = entry and entry.gate and entry.gate.factionBySide
-            local reference = guide.ReferenceRoutes[spellID]
+            local reference = not guide.NonVendorSources[spellID] and guide.ReferenceRoutes[spellID]
             -- A one-sided legacy route cannot replace both current journal vendors.
-            if not route and not guide.TimewalkingSpells[spellID] and not (sideGate and reference and reference.factionID) then
+            if not route and reference and not guide.TimewalkingSpells[spellID] and not (sideGate and reference.factionID) then
                 route = reference
             end
-            local acquisition = guide.AcquisitionLocations[spellID]
+            local location = guide.AcquisitionLocations[spellID]
             local midnightItem = guide.MidnightItems[spellID] or extraItems[mountID]
-            local itemID = (route and route.itemID) or (acquisition and acquisition.itemID) or midnightItem
+            local itemID = (route and route.itemID) or (location and location.itemID) or midnightItem
+                or (acquisition and acquisition.items and acquisition.items[1])
             local placeholder = isPlaceholder(name)
             local shownName = name
             if chinese and (name ~= "" or spellID) then
@@ -367,6 +401,10 @@ function guide.BuildCatalog()
             end
             if shownName and shownName ~= "" then
                 local metadata = guide.MountMetadata[spellID]
+                local renown = guide.RenownGates[spellID]
+                local points = not (route and route.vendor) and guide.VendorPoints and guide.VendorPoints(spellID)
+                local merchant = points and points[1]
+                local racial = merchant and guide.VendorReputation[merchant.npcID]
                 local rewardName = nameKey(shownName)
                 indexUnique(rewardNames, rewardName, mountID)
                 mounts[#mounts + 1] = {
@@ -377,11 +415,13 @@ function guide.BuildCatalog()
                     sourceType = guide.Read(sourceType, "number"),
                     collected = guide.Read(collected, "boolean"),
                     hidden = guide.Read(hidden, "boolean"),
-                    route = route, itemID = itemID,
+                    route = route, itemID = itemID, acquisition = acquisition,
+                    vendorPoints = points, vendorGate = racial,
                     weights = guide.WeightsFor(spellID, route, metadata),
-                    faction = guide.Read(factionSpecific, "boolean") and guide.Read(faction, "number") or nil,
+                    faction = side,
                     metadata = metadata,
-                    expansion = (metadata and metadata.expansion) or (midnightItem and "Midnight") or "Unknown",
+                    expansion = (route and route.expansion) or (renown and renown.expansion) or (metadata and metadata.expansion)
+                        or (midnightItem and "Midnight") or (racial and racial.expansion) or "Unknown",
                     rewardName = rewardName,
                     temporary = guide.TemporaryMounts[spellID],
                 }
@@ -396,8 +436,10 @@ end
 
 local function matchesFilters(mount, manual, vendor, filter, options, covenantID)
     if filter == "favorites" and not guide.IsFavorite(mount.id) then return false end
+    if filter == "unknown" and (guide.RetiredSources[mount.spellID] or guide.ReplacementSources[mount.spellID]) then return false end
     if filter == "unknown" and manual ~= false
-        and (vendor or mount.sourceType ~= 3 or getJournal(mount).multipleVendors) then return false end
+        and (vendor or mount.sourceType ~= 3 or getJournal(mount).multipleVendors
+            or not guide.SourceKindsFor(mount, getJournal(mount), covenantID).vendor) then return false end
     if options.expansion and mount.expansion ~= options.expansion then return false end
     if options.source then
         local journal = getJournal(mount)
@@ -407,14 +449,19 @@ local function matchesFilters(mount, manual, vendor, filter, options, covenantID
     return true
 end
 
-local function resolvedVendor(mount, journal, manual)
+local function resolvedVendor(mount, route, journal, manual)
     if manual == false then return end
-    return manual or (mount.route and mount.route.vendor) or journal.vendor
+    return manual or (route and route.vendor) or (mount.vendorPoints and mount.vendorPoints[1])
+        or (journal and journal.vendor)
 end
 
 local function describeLocation(report, locations, journal)
     if not report.showLocation or (report.timewalking and not report.timewalking.primary) then return end
     local point = locations[1]
+    if #locations > 1 and guide.VindicaarUpperDeck[point.mapID] then
+        report.location = "维迪卡尔上层"
+        return
+    end
     local zone = point and (point.location or guide.MapName(point.mapID)) or journal.zones[1]
     local position = point and guide.LocationText(point, true)
     report.location = zone or (point and point.mapID and ("地图 #" .. point.mapID)) or (point and point.name)
@@ -423,9 +470,22 @@ local function describeLocation(report, locations, journal)
     end
 end
 
+local function matchesReputation(rule, id, key)
+    if rule.bySide then
+        return matchesReputation(rule.bySide.Alliance, id, key) or matchesReputation(rule.bySide.Horde, id, key)
+    end
+    if id then return rule.factionID == id end
+    return rule.factionName:find(key, 1, true) ~= nil
+end
+
 local function matchesWeight(mount, id, key)
+    local gate = mount.weights.gate
+    if not id and gate and gate.factionName and gate.factionName:find(key, 1, true) then return true end
     if id then
-        local gate = mount.weights.gate
+        local items = mount.acquisition and mount.acquisition.items
+        if items then
+            for i = 2, #items do if items[i] == id then return true end end
+        end
         if gate and (gate.achievementID == id or gate.factionID == id) then return true end
         local sides = gate and gate.factionBySide
         if sides and (sides.Alliance == id or sides.Horde == id) then return true end
@@ -461,23 +521,34 @@ function guide.Filter(mounts, search, filter, options)
     for _, mount in ipairs(mounts) do
         local note = notesFor(mount.id)
         local manual = merchantOverride(note)
-        local vendor = (type(manual) == "table" and manual)
-            or (manual ~= false and mount.route and mount.route.vendor)
+        local route = guide.RouteFor(mount, covenantID)
+        local vendor = resolvedVendor(mount, route, nil, manual)
         if not vendor and manual ~= false and mount.sourceType == 3 and (key ~= "" or filter == "unknown") then
             vendor = getJournal(mount).vendor
         end
-        local route = mount.route
         local manualIDs = note and type(note.achievements) == "table" and note.achievements
         local match = key == "" or matchesWeight(mount, id, key)
+            or (id and vendor and vendor.npcID == id)
+            or (mount.vendorGate and matchesReputation(mount.vendorGate, id, key))
             or (id and (mount.id == id or mount.spellID == id or mount.itemID == id or mount.id == itemMountID
             or (route and (route.achievementID == id or route.tokenAchievementID == id or route.currencyID == id
+                or (route.extraPrice and route.extraPrice.currencyID == id)
                 or route.factionID == id or route.costItemID == id or (route.vendor and route.vendor.npcID == id)))
             or (manualIDs and manualIDs[id])
             or getJournal(mount).quests[id] or journalAchievementIDs(mount, getJournal(mount))[id]))
             or (not id and (mount.name:lower():find(key, 1, true)
             or (mount.journalName and mount.journalName:lower():find(key, 1, true))
             or (vendor and vendor.name:lower():find(key, 1, true))
+            or (route and route.tokenName and route.tokenName:lower():find(key, 1, true))
             or matchesTimewalking(guide.TimewalkingVendors(mount, note), key)))
+        if not match and manual == nil and mount.vendorPoints then
+            for _, point in ipairs(mount.vendorPoints) do
+                if (id and id == point.npcID) or (not id and point.name:lower():find(key, 1, true)) then
+                    match = true
+                    break
+                end
+            end
+        end
         local included = match and matchesFilters(mount, manual, vendor, filter, options, covenantID)
         -- The missing tab hides acquired mounts without changing the collection goal.
         if included and not mount.temporary then
@@ -491,7 +562,7 @@ function guide.Filter(mounts, search, filter, options)
             local report = guide.Requirements(mount, journal, kinds, covenantID, note)
             if report.showLocation then
                 local points = report.timewalking and report.timewalking.points
-                    or guide.LocationCandidates(mount, resolvedVendor(mount, journal, manual),
+                    or guide.LocationCandidates(mount, resolvedVendor(mount, route, journal, manual),
                     locationOverride(note), journal, covenantID, type(manual) == "table")
                 describeLocation(report, points, journal)
             end
@@ -511,10 +582,11 @@ end
 
 function guide.Detail(mount)
     local journal = getJournal(mount)
-    local route = mount.route
+    local covenantID = guide.ActiveCovenant()
+    local route = guide.RouteFor(mount, covenantID)
     local note = notesFor(mount.id)
     local overrides = merchantOverride(note)
-    local vendor = resolvedVendor(mount, journal, overrides)
+    local vendor = resolvedVendor(mount, route, journal, overrides)
 
     journalAchievementIDs(mount, journal)
     local status
@@ -527,21 +599,38 @@ function guide.Detail(mount)
     elseif not vendor then
         status = "当前资料未列出商人"
     end
-    local covenantID = guide.ActiveCovenant()
     local sourceKinds = guide.SourceKindsFor(mount, journal, covenantID)
     local personalLocation = locationOverride(note)
     local manualVendor = type(overrides) == "table"
     local report = guide.Requirements(mount, journal, sourceKinds, covenantID, note)
     local walk = report.timewalking
     if walk and walk.primary then vendor = walk.primary end
-    local locations = walk and walk.points or (not mount.temporary
+    local hideOriginal = sourceKinds.legacy or guide.ReplacementSources[mount.spellID]
+    local locations = walk and walk.points or (not mount.temporary and not hideOriginal
         and guide.LocationCandidates(mount, vendor, personalLocation, journal, covenantID, manualVendor)) or {}
+    -- Use the same resolved destination as the source card, respecting personal overrides.
+    local point = #locations == 1 and locations[1]
+    if point and vendor and point.npcID == vendor.npcID and guide.VindicaarUpperDeck[point.mapID]
+        and not personalLocation and not manualVendor then
+        vendor = point
+    end
+    if vendor and point and point.name == vendor.name and point.mapID and point.x and point.y
+        and (point == vendor or (not point.entrance and not report.multiple)) then
+        for _, row in ipairs(report.rows) do
+            if row.kind == "vendor" then row.point = point end
+        end
+    elseif #locations > 1 and (locations == mount.vendorPoints or walk) then
+        for _, row in ipairs(report.rows) do
+            if row.kind == "vendor" then row.choices = locations end
+        end
+    end
     guide.AttachInventory(report)
     describeLocation(report, locations, journal)
     local explicit = journal.sourceKinds
-    local showMerchant = walk ~= nil or overrides ~= nil or (route and sourceKinds.vendor)
+    local showMerchant = walk ~= nil or overrides ~= nil or ((route or mount.vendorPoints) and sourceKinds.vendor)
         or (not sourceKinds.trading and sourceKinds.vendor == true
             and (explicit.vendor or (not next(explicit) and not sourceKinds.reputation)))
+    if hideOriginal then showMerchant, vendor, route = false, nil, nil end
     return {
         journal = journal,
         vendor = vendor, vendorOverride = overrides ~= nil, showMerchant = showMerchant == true,

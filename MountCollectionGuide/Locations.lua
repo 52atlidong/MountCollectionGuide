@@ -79,9 +79,17 @@ function guide.LocationCandidates(mount, vendor, manualPoint, journal, covenantI
         } }
     end
 
-    local route = mount.route
-    if vendor and route and route.covenantID and covenantID ~= route.covenantID
-        and vendor == route.vendor then vendor = nil end
+    if vendor and mount.vendorPoints and vendor == mount.vendorPoints[1] then
+        -- Resolve at display time. The ship can move without a catalog rebuild.
+        if guide.VindicaarUpperDeck[vendor.mapID] then
+            local ok, mapID = pcall(C_Map.GetBestMapForUnit, "player")
+            local deck = ok and guide.VindicaarUpperDeck[guide.Read(mapID, "number")]
+            for _, point in ipairs(mount.vendorPoints) do
+                if point.mapID == deck then return { point } end
+            end
+        end
+        return mount.vendorPoints
+    end
     if vendor and vendor.mapID and vendor.x and vendor.y then return { vendor } end
     if manualVendor then
         local mapID = vendor.mapID or guide.MapForLocationName(vendor.location, mount.expansion)

@@ -12,7 +12,7 @@ local PREVIEW_CACHE_SIZE, SEARCH_DELAY = 3, .10
 local PREVIEW_DISTANCE, MIN_PREVIEW_DISTANCE, MAX_PREVIEW_DISTANCE = 2.1, 1, 5
 local PREVIEW_ZOOM_STEP = 1.2
 
-local window, editor, linkDialog
+local window, editor, linkDialog, animaDialog
 local companionPanels, watchedPanels = {}, {}
 local escapeRegistered = false
 local catalog, results = nil, {}
@@ -125,14 +125,21 @@ end
 
 local function filterMenu(parent, key, caption, options)
     local items = { { nil, "全部" } }
-    for _, option in ipairs(options) do items[#items + 1] = option end
+    local saved = guide.savedFilters[key]
+    if key == "expansion" then
+        -- An absent preference follows the server. An explicit "all" must survive reload.
+        items[#items + 1] = { "current", "跟随当前资料片" }
+        if saved ~= "all" then catalogFilters.expansion = "current" end
+    end
+    for _, option in ipairs(options) do
+        items[#items + 1] = option
+        if saved == option[1] then catalogFilters[key] = saved end
+    end
     return ui.Select(parent, { title = caption, options = items, value = catalogFilters[key], width = 150, size = "sm",
         onChange = function(value)
             catalogFilters[key] = value
-            if key == "expansion" then
-                window.expansionChosen = true
-                feedback()
-            end
+            guide.savedFilters[key] = value or "all"
+            feedback()
             refreshResults(true)
         end })
 end
@@ -485,21 +492,24 @@ refreshResults = function(resetScroll)
     selected = nil
     local query = guide.Trim(window.search:GetText() or "")
     local options = { expansion = catalogFilters.expansion, source = catalogFilters.source }
+    local followCurrent = options.expansion == "current"
+    if followCurrent then options.expansion = guide.CurrentExpansion() end
     local collected, total
     results, collected, total = guide.Filter(catalog, query, filter, options)
     -- Widen only an empty search result. Keep the default intact for the next query.
-    if not window.expansionChosen and options.expansion then
-        if query ~= "" and #results == 0 then
-            options.expansion = nil
-            local wider, widerCollected, widerTotal = guide.Filter(catalog, query, filter, options)
+    if followCurrent then
+        local menu = window.expansionMenu
+        local expansionName = guide.ExpansionNames[options.expansion]
+        if options.expansion and query ~= "" and #results == 0 then
+            local wider, widerCollected, widerTotal = guide.Filter(catalog, query, filter, { source = options.source })
             if #wider > 0 or (total == 0 and widerTotal > 0) then
                 results, collected, total = wider, widerCollected, widerTotal
                 feedback("当前资料片没有匹配项，已搜索全部资料片。")
-            else
-                options.expansion = catalogFilters.expansion
+                expansionName = nil
             end
         end
-        window.expansionMenu:SetSelection(options.expansion)
+        menu.label:SetText("资料片 · " .. (expansionName or "全部"))
+        menu:SetActive(expansionName ~= nil)
     end
     local selectedIndex
     for i, mount in ipairs(results) do
@@ -644,6 +654,110 @@ openEditor = function(mode, point)
     openWindow(editor)
 end
 
+local function showAnima()
+    if animaDialog then
+        animaDialog.search:SetText("")
+        animaDialog.onlyBoxes:SetActive(false)
+        animaDialog:Refresh(1)
+        openWindow(animaDialog)
+        return
+    end
+    local panel = ui.Dialog(UIParent, { name = "MountCollectionGuideAnima", width = 584, height = 490 })
+    animaDialog = panel
+    panel:SetClampedToScreen(true)
+    panel:SetMovable(true)
+    panel:RegisterForDrag("LeftButton")
+    panel:SetScript("OnDragStart", function() panel:StartMoving() end)
+    panel:SetScript("OnDragStop", function() panel:StopMovingOrSizing() end)
+    local function label(x, y, width, color, align, font)
+        local line = ui.Label(panel, { color = color, align = align, font = font or "GameFontHighlightSmall" })
+        line:SetPoint("TOPLEFT", x, -y)
+        line:SetWidth(width)
+        line:SetWordWrap(false)
+        return line
+    end
+    label(16, 14, 320, ACCENT, "LEFT", "GameFontNormalLarge"):SetText("贮藏心能 · 角色总览")
+    button(panel, "关闭", 56, function() panel:Hide() end):SetPoint("TOPRIGHT", -14, -10)
+    panel.summary = label(16, 44, 552, TEXT, "LEFT", "GameFontHighlight")
+    panel.search = ui.Input(panel, { placeholder = "搜索角色或服务器", width = 320, size = "sm",
+        clearable = true, onChange = function() panel:Refresh(1) end })
+    panel.search:SetPoint("TOPLEFT", 16, -70)
+    panel.onlyBoxes = button(panel, "只看可换箱", 102, function(self)
+        self:SetActive(not self.active)
+        panel:Refresh(1)
+    end)
+    panel.onlyBoxes:SetPoint("TOPLEFT", 344, -70)
+    button(panel, "标记奥·达拉", 114, function()
+        local message = guide.MarkMap({ name = "奥·达拉", mapID = 1671, x = 59.95, y = 70.6 })
+        print("|cff3bd1b5" .. guide.Title .. "|r  " .. message)
+        if WorldMapFrame and WorldMapFrame:IsShown() then
+            panel:Hide()
+            if window and window:IsShown() then showBehind(WorldMapFrame) end
+        end
+    end):SetPoint("TOPLEFT", 454, -70)
+
+    local columns = {
+        { "角色 · 服务器", 16, 193 }, { "盟约", 213, 70 }, { "心能", 286, 65, "RIGHT" },
+        { "可换箱", 357, 55, "RIGHT" }, { "记录时间", 421, 147, "RIGHT" },
+    }
+    local covenants = { "格里恩", "温西尔", "法夜", "通灵领主" }
+    for _, col in ipairs(columns) do label(col[2], 109, col[3], MUTED, col[4]):SetText(col[1]) end
+    local rule = ui.Separator(panel)
+    rule:SetPoint("TOPLEFT", 16, -129)
+    rule:SetPoint("TOPRIGHT", -16, -129)
+    local pageSize, page = 10, 1
+    panel.rows = {}
+    for i = 1, pageSize do
+        local cells = {}
+        for j, col in ipairs(columns) do
+            cells[j] = label(col[2], 138 + (i - 1) * 26, col[3], j == 5 and MUTED or TEXT, col[4])
+        end
+        panel.rows[i] = cells
+    end
+    panel.empty = label(16, 233, 552, MUTED, "CENTER")
+    panel.page = label(16, 405, 350, MUTED)
+    panel.previous = button(panel, "上一页", 76, function() panel:Refresh(page - 1) end)
+    panel.previous:SetPoint("TOPRIGHT", -100, -398)
+    panel.nextPage = button(panel, "下一页", 76, function() panel:Refresh(page + 1) end)
+    panel.nextPage:SetPoint("TOPRIGHT", -16, -398)
+    panel:EnableMouseWheel(true)
+    panel:SetScript("OnMouseWheel", function(_, delta) panel:Refresh(page + (delta > 0 and -1 or 1)) end)
+    label(16, 437, 552, MUTED):SetText("同子账号角色登录后自动记录，仅显示上次记录时的当前盟约。")
+    label(16, 460, 552, MUTED):SetText("奥利波斯二楼飞行点旁，每个角色每 1000 心能可换一箱，零头不能合并。")
+    function panel:Refresh(requested)
+        local data, matches = guide.AnimaOverview(), {}
+        local key = guide.Trim(self.search:GetText() or ""):lower()
+        for _, row in ipairs(data.rows) do
+            if (not self.onlyBoxes.active or (row.boxes or 0) > 0) and row.label:lower():find(key, 1, true) then
+                matches[#matches + 1] = row
+            end
+        end
+        self.summary:SetText(("全部已知合计 %d 心能  ·  可换 %d 箱  ·  已记录 %d / %d 个角色")
+            :format(data.total, data.boxes, data.known, #data.rows))
+        local pages = math.max(1, math.ceil(#matches / pageSize))
+        page = math.min(pages, math.max(1, requested or page))
+        self.page:SetText(("符合条件 %d 个角色   ·   第 %d / %d 页"):format(#matches, page, pages))
+        self.previous:SetEnabled(page > 1)
+        self.nextPage:SetEnabled(page < pages)
+        self.empty:SetText(#matches == 0 and "没有符合条件的角色" or "")
+        for i, cells in ipairs(self.rows) do
+            local row = matches[(page - 1) * pageSize + i]
+            for _, cell in ipairs(cells) do cell:SetShown(row ~= nil) end
+            if row then
+                cells[1]:SetText(row.label)
+                cells[1]:SetTextColor(unpack(row.current and ACCENT or TEXT))
+                cells[2]:SetText(covenants[row.covenantID] or "—")
+                cells[3]:SetText(row.quantity or "未知")
+                cells[4]:SetText(row.boxes or "—")
+                cells[4]:SetTextColor(unpack((row.boxes or 0) > 0 and ACCENT or MUTED))
+                cells[5]:SetText(row.current and "当前角色" or row.stamp or "暂无记录")
+            end
+        end
+    end
+    panel:Refresh()
+    openWindow(panel)
+end
+
 local function buildWindow()
     local panel = frame(UIParent, "MountCollectionGuideFrame", BASE)
     panel:SetSize(MAIN_WIDTH, MAIN_HEIGHT)
@@ -665,6 +779,7 @@ local function buildWindow()
     title:SetText(guide.Title)
     local close = button(header, "关闭", 56, function() panel:Hide() end)
     close:SetPoint("RIGHT", -12, 0)
+    button(header, "心能总览", 86, showAnima):SetPoint("RIGHT", close, "LEFT", -6, 0)
 
     local left = frame(panel, nil, PANEL)
     left:SetPoint("TOPLEFT", 12, -44)
@@ -680,6 +795,7 @@ local function buildWindow()
         local key, caption, width = unpack(option)
         local control = button(left, caption, width, function()
             filter = key
+            guide.savedFilters.tab = key
             for buttonKey, item in pairs(panel.filterButtons) do item:SetActive(key == buttonKey) end
             feedback()
             refreshResults(true)
@@ -688,14 +804,15 @@ local function buildWindow()
         panel.filterButtons[key] = control
         x = x + width + 5
     end
-    filter = "missing"
+    local savedTab = guide.savedFilters.tab
+    filter = panel.filterButtons[savedTab] and savedTab or "missing"
     panel.filterButtons[filter]:SetActive(true)
 
-    catalogFilters.expansion = guide.CurrentExpansion()
     local expansionMenu = filterMenu(left, "expansion", "资料片", guide.Expansions)
     panel.expansionMenu = expansionMenu
     expansionMenu:SetPoint("TOPLEFT", 10, -71)
     local sourceMenu = filterMenu(left, "source", "来源", guide.Sources)
+    panel.sourceMenu = sourceMenu
     sourceMenu:SetPoint("LEFT", expansionMenu, "RIGHT", 5, 0)
 
     panel.rows = {}
@@ -934,11 +1051,25 @@ events:SetScript("OnEvent", function(self, event, argument)
         self:RegisterEvent("CURRENCY_DISPLAY_UPDATE")
         self:RegisterEvent("PLAYER_MONEY")
         self:RegisterEvent("MAJOR_FACTION_RENOWN_LEVEL_CHANGED")
+        self:RegisterEvent("COVENANT_SANCTUM_RENOWN_LEVEL_CHANGED")
         self:RegisterEvent("COVENANT_CHOSEN")
+        self:RegisterEvent("GARRISON_UPDATE")
+        self:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+        self:RegisterEvent("ZONE_CHANGED_INDOORS")
+        self:RegisterEvent("ZONE_CHANGED")
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
         return
     end
+    if event:match("^ZONE_CHANGED") then
+        local vendor = window and window.detail and window.detail.vendor
+        if vendor and guide.VindicaarUpperDeck[vendor.mapID] and window:IsShown() then renderDetails(false) end
+        return
+    end
     guide.InventoryEvent(event)
+    if animaDialog and animaDialog:IsShown() and (event == "CURRENCY_DISPLAY_UPDATE"
+        or event == "COVENANT_CHOSEN" or event == "PLAYER_ENTERING_WORLD") then
+        animaDialog:Refresh()
+    end
     if event == "PLAYER_LOGOUT" then return end
     if event == "NEW_MOUNT_ADDED" then catalog = nil end
     local progressChanged
@@ -972,6 +1103,7 @@ end)
 SLASH_MOUNTCOLLECTIONGUIDE1 = "/mcg"
 SlashCmdList.MOUNTCOLLECTIONGUIDE = function(input)
     local query = guide.Trim(input or "")
+    if query == "心能" or query:lower() == "anima" then return showAnima() end
     if window and window:IsShown() and query == "" then
         window:Hide()
         return

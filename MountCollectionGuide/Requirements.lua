@@ -33,6 +33,36 @@ local function quantity(report, kind, name, origin, current, required, costType)
     return row
 end
 
+local function townHallRequirement(report)
+    local wod = Enum and Enum.GarrisonType and Enum.GarrisonType.Type_6_0_Garrison or 2
+    local level = readAPI(C_Garrison and C_Garrison.GetGarrisonInfo, "number", wod)
+    if level == nil and readAPI(C_Garrison and C_Garrison.HasGarrison, "boolean", wod) == false then
+        level = 0
+    end
+    local row = quantity(report, "garrison", "本角色德拉诺要塞", "", level, 3)
+    local progress = level and (level == 0 and "尚未建造" or level .. " 级") or "等级未知"
+    row.title = "进入 3 级德拉诺要塞 · 本角色" .. progress
+    if not level then
+        report.uncertain = report.uncertain or "要塞等级未知，请确认能否进入 3 级要塞市政厅。"
+    end
+    if not level or level == 0 then
+        local start = guide.GarrisonStarts[readAPI(UnitFactionGroup, "string", "player")]
+        row.origin = "未建要塞时，完成德拉诺开场任务，再沿任务线建造并升级要塞。"
+        if start and not readAPI(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, "boolean", start.questID) then
+            row.point, row.questID, row.markerLabel = start, start.questID, "标记起点"
+            row.origin = row.origin .. ("\n起点 #%d · %s · %s（%.1f，%.1f）"):format(
+                start.questID, start.location, start.name, start.x, start.y)
+        end
+    elseif level < 3 then
+        row.origin = "使用要塞炉石返回，在建筑师桌将要塞升级至 3 级。"
+    else
+        row.origin = "使用要塞炉石返回，进入市政厅找商人。"
+    end
+    if row.state ~= "met" then
+        row.origin = row.origin .. "\n也可换已有 3 级要塞的角色购买，或尝试拜访同阵营队长的 3 级要塞。"
+    end
+end
+
 local function treasureMaterials(report, profile)
     for _, material in ipairs(profile.materials) do
         local id = material.itemID
@@ -91,9 +121,9 @@ local function achievementProgress(id)
     end
 end
 
-local function achievement(report, id, origin, personal, reference, manual)
+local function achievement(report, id, origin, personal, reference, manual, route)
     if report.achievements[id] then return end
-    local info = guide.Achievement(id) or { name = "成就名称暂不可读" }
+    local info = guide.Achievement(id) or { name = (route and route.achievementName) or "成就名称暂不可读" }
     local done = info.completed
     if personal then
         done = info.earnedByMe
@@ -102,7 +132,14 @@ local function achievement(report, id, origin, personal, reference, manual)
     local scope = personal and "本角色" or "账号"
     local progress = done == nil and "进度未知" or (done and "已完成" or "未完成")
     if personal and not done and info.completed then progress = progress .. "（账号已完成）" end
+    if not personal and done and info.earnedByMe == false then progress = progress .. "（其他角色）" end
     local row = add(report, "achievement", info.name .. "  #" .. id, origin .. " · " .. scope .. progress, status(done))
+    if route and route.achievementHint and not done then
+        row.origin = row.origin .. "\n" .. route.achievementHint
+    end
+    if route and not route.achievementReward and done == nil then
+        report.uncertain = report.uncertain or "购买所需的成就进度暂不可读，请在成就面板核实。"
+    end
     row.achievementID, row.description, row.reference = id, info.description, reference
     if done == false and not reference and not personal then row.progress = achievementProgress(id) end
     row.manual = manual and manual[id] == true
@@ -206,6 +243,7 @@ local function rankRequirement(report, route, id, origin)
     local name = route.factionBySide and "搏击俱乐部等级" or (id == 2472 and "档案员卷宗等级" or "阵营等级")
     local row = quantity(report, "rank", name, origin .. (id and " · 阵营 #" .. id or " · 阵营待确认"),
         current, route.friendshipRank)
+    row.factionID = id
     if row.state ~= "missing" then return end
     local info = readAPI(api and api.GetFriendshipReputation, "table", id)
     local value = info and guide.Read(info.standing, "number")
@@ -214,25 +252,47 @@ local function rankRequirement(report, route, id, origin)
     levelProgress(row, value, low, high)
 end
 
-local function purchase(report, route, origin, side, skipPrice)
+local function renownRequirement(report, route, id, origin, covenantID)
+    local info, current
+    if route.renownCovenant then
+        if covenantID == route.renownCovenant then
+            current = readAPI(C_CovenantSanctumUI and C_CovenantSanctumUI.GetRenownLevel, "number")
+        else
+            origin = origin .. " · 请用已加入" .. route.factionName .. "的角色核实"
+        end
+    elseif id then
+        info = readAPI(C_MajorFactions and C_MajorFactions.GetMajorFactionData, "table", id)
+        if info and guide.Read(info.isUnlocked, "boolean") == false then
+            origin = origin .. " · 当前角色尚未解锁"
+        elseif info then
+            current = guide.Read(info.renownLevel, "number")
+        end
+    end
+    local name = (info and guide.Read(info.name, "string")) or route.factionName
+        or (id == 2685 and "加乐宫会员奖励俱乐部") or "主要阵营"
+    local row = quantity(report, "renown", name .. (route.renownLabel or "名望"),
+        origin .. (id and " · 阵营 #" .. id or ""), current, route.renownLevel)
+    row.factionID = id
+    if info then
+        levelProgress(row, guide.Read(info.renownReputationEarned, "number"), 0, guide.Read(info.renownLevelThreshold, "number"))
+    end
+    if route.hint then row.origin = row.origin .. "\n" .. route.hint end
+    if route.direct then row.origin = row.origin .. "\n达标后请核对盟约名望奖励及坐骑物品" end
+end
+
+local function purchase(report, route, origin, side, skipPrice, covenantID)
     local id = route.factionID or (route.factionBySide and route.factionBySide[side])
     if route.friendshipRank then
         rankRequirement(report, route, id, origin)
     elseif route.renownLevel then
-        local info = id and readAPI(C_MajorFactions and C_MajorFactions.GetMajorFactionData, "table", id)
-        local name = (info and guide.Read(info.name, "string")) or route.factionName
-            or (id == 2685 and "加乐宫会员奖励俱乐部") or "主要阵营"
-        local row = quantity(report, "renown", name .. (route.renownLabel or "名望"), origin .. (id and " · 阵营 #" .. id or ""),
-            info and guide.Read(info.renownLevel, "number"), route.renownLevel)
-        if info then
-            levelProgress(row, guide.Read(info.renownReputationEarned, "number"), 0, guide.Read(info.renownLevelThreshold, "number"))
-        end
+        renownRequirement(report, route, id, origin, covenantID)
     elseif route.standing then
         local info = id and readAPI(C_Reputation and C_Reputation.GetFactionDataByID, "table", id)
         local current = info and guide.Read(info.reaction, "number")
-        local name = (info and guide.Read(info.name, "string")) or "阵营声望"
+        local name = (info and guide.Read(info.name, "string")) or route.factionName or "阵营声望"
         local row = add(report, "reputation", ("%s · %s / %s"):format(name, standings[current] or "未知",
             standings[route.standing]), origin .. (id and " · 阵营 #" .. id or ""), "unknown")
+        row.factionID = id
         if standings[current] then
             row.state = status(current >= route.standing)
             row.current, row.required = current, route.standing
@@ -263,16 +323,49 @@ local function purchase(report, route, origin, side, skipPrice)
         if count == nil or (route.amount == 1 and count == 0) then
             report.uncertain = "兑换资格未知，请核对持有物品和商人库存。"
             local reason = count == nil and "背包数量不可读" or "当前角色背包未找到，无法判断是否已兑换"
+            if route.saddle then
+                report.uncertain = "请核对邪气鞍座。成就完成不代表仍有鞍座。"
+                if (stock.bank or 0) > 0 then
+                    report.uncertain = "个人银行有邪气鞍座，取出后前往商人处兑换。"
+                end
+            end
             row = add(report, "cost", ("需要 %d 个%s"):format(route.amount, name), source .. " · " .. reason, "unknown")
         else
             row = quantity(report, "cost", name, source, count, route.amount, "item")
         end
         row.itemID, row.stock = item, stock
+        if route.saddle then
+            if row.state ~= "met" then
+                row.origin = row.origin .. "\n鞍座拾取绑定，请查看获奖角色的背包、银行和邮件。"
+                row.origin = row.origin .. "\n获得当季 PvP 坐骑后，再填满一次评级 PvP 进度可获得鞍座。"
+            end
+        end
     end
     if route.gold then
         local copper = readAPI(GetMoney, "number")
         quantity(report, "cost", "金币", origin .. " · 角色持有", copper and math.floor(copper / 10000), route.gold, "gold")
     end
+end
+
+-- This is an OR condition, including on faction-neutral mounts such as vorquins.
+local function racialPurchase(report, rule, side)
+    local ok, _, race = pcall(UnitRace, "player")
+    race = ok and guide.Read(race, "string")
+    local faction = rule
+    if rule.bySide then faction = rule.bySide[side] end
+    local required = faction and (faction.factionName .. "崇拜")
+        or ("联盟" .. rule.bySide.Alliance.factionName .. "崇拜或部落" .. rule.bySide.Horde.factionName .. "崇拜")
+    local exempt = rule.raceName .. "角色免声望"
+    local origin = exempt .. "，其余角色需" .. required
+    if race == rule.race then
+        add(report, "reputation", exempt, origin, "met")
+    elseif not race or race == "" or not faction then
+        add(report, "reputation", rule.raceName .. "或" .. required, "当前角色种族或阵营暂不可读", "unknown")
+        report.uncertain = "请核实种族或声望要求。"
+    else
+        purchase(report, { factionID = faction.factionID, factionName = faction.factionName, standing = 8 }, origin)
+    end
+    report.hasStanding = true
 end
 
 -- Use only a single price for an unambiguous vendor route without a journal price.
@@ -327,12 +420,15 @@ local function journalSteps(report, mount, journal, kinds, route, note)
                 local gold = key == "price" and guide.PositiveID(value:gsub(",", ""):match("^(%d+)%s*金币$"))
                 local level = key == "level" and guide.PositiveID(value:match("^(%d+)$") or value:match("^(%d+)%s*级$"))
                 local sameGold = gold and report.prices and #report.prices == 1 and report.prices[1].gold == gold
+                local single = report.prices and #report.prices == 1 and report.prices[1] or route
+                local sameCurrency = key == "price" and single and single.currencyID and single.amount
+                    and value:gsub(",", "") == tostring(single.amount)
                 if gold and not report.prices and not (route and (route.gold or route.amount)) then
                     purchase(report, { gold = gold }, "图鉴价格")
                     report.hasPrice = true
                 elseif level and kinds.quest then
                     quantity(report, "level", "角色等级", "图鉴任务等级", readAPI(UnitLevel, "number", "player"), level)
-                elseif not sameGold then
+                elseif not sameGold and not sameCurrency then
                     local row = add(report, key, label .. "：" .. value, "图鉴原文", "unknown")
                     if key == "price" and (report.prices or (route and (route.amount or route.gold))) then row.reference = true end
                 end
@@ -377,11 +473,17 @@ local function journalSteps(report, mount, journal, kinds, route, note)
         local target, source = targets[key], "坐骑图鉴"
         if (key == "achievement" and report.hasReward) or (key == "quest" and next(journal.quests))
             or (key == "reputation" and (report.hasStanding or (route and (route.renownLevel or route.standing))))
-            or (key == "vendor" and kinds.trading and not route) then
+            or (key == "vendor" and kinds.trading and not route and not mount.vendorPoints) then
             action = nil
         end
         if action then
-            if key == "vendor" then
+            local alternate = guide.NonVendorSources[mount.spellID]
+            if alternate and key == alternate.kind then
+                action, target = alternate.hint, nil
+            elseif key == "discovery" and guide.Stitchmasters[mount.spellID] then
+                action = "通过当前盟约功能获取，详见下方图鉴"
+                source = "通灵领主可向阿提库斯购买，其他盟约的获取途径不同"
+            elseif key == "vendor" then
                 local manual = note and note.vendor
                 local walk = guide.TimewalkingVendors(mount, note)
                 report.timewalking = walk
@@ -395,10 +497,24 @@ local function journalSteps(report, mount, journal, kinds, route, note)
                 elseif walk then
                     target = "时空漫游商人"
                     source = "请按游戏日历和阵营选择下方商人，点击坐标标记"
+                elseif mount.vendorPoints then
+                    local point = mount.vendorPoints[1]
+                    target, source = point.name, point.location
+                    if guide.VindicaarUpperDeck[point.mapID] then
+                        source = "阿古斯 · 维迪卡尔上层，按停靠区域定位 · 商人 #" .. point.npcID
+                    elseif #mount.vendorPoints > 1 then
+                        target, source = "选择商人位置", "可在下方商人列表中核对各个位置"
+                    elseif point.npcID then
+                        source = source .. " · 商人 #" .. point.npcID
+                    end
+                    if point.hint then source = point.hint .. "\n" .. source end
                 elseif route and route.vendor then
                     target, source = route.vendor.name, "内置路线"
-                    if route.tokenAchievementID then source = "银月城或时间流" end
+                    if route.saddle then
+                        source = "兑换后使用坐骑物品" .. (mount.itemID and (" #" .. mount.itemID) or "")
+                    elseif route.tokenAchievementID then source = "银月城或时间流" end
                     if route.vendor.npcID then source = source .. " · 商人 #" .. route.vendor.npcID end
+                    if route.vendor.hint then source = route.vendor.hint .. "\n" .. source end
                 elseif not target and route then
                     source = "MountTracker · 商人待核实"
                 end
@@ -416,7 +532,8 @@ local function journalSteps(report, mount, journal, kinds, route, note)
                     source = "MountTracker"
                 end
             end
-            if key == "vendor" and report.uncertain then action = "核对商人" end
+            if key == "vendor" and route and route.saddle then action = "向商人兑换"
+            elseif key == "vendor" and report.uncertain then action = "核对商人" end
             local row = add(report, key, action .. (target and "：" .. target or ""), source)
             if key == "reputation" and kinds.vendor and journal.sourceKinds.reputation then
                 row.state = "unknown"
@@ -426,7 +543,6 @@ local function journalSteps(report, mount, journal, kinds, route, note)
             if key == "vendor" and report.uncertain then row.reference = true end
             if key == "vendor" then
                 row.unpriced = not (report.hasPrice or (route and (route.amount or route.gold)))
-                row.point = report.timewalking and report.timewalking.primary
             end
             if key == "drop" and mount.weights.dropChance then
                 row.chance = mount.weights.dropChance
@@ -436,17 +552,97 @@ local function journalSteps(report, mount, journal, kinds, route, note)
     end
 end
 
+-- Completion of an objective does not confirm delivery, redemption or learning.
+local function checkDelivery(report, mount)
+    if mount.collected ~= false or report.uncertain or report.multiple or report.unavailable then return end
+    local objective
+    for _, row in ipairs(report.rows) do
+        if not row.reference then
+            if row.state ~= "met" then return end
+            if row.kind == "achievement" or row.kind == "quest" then objective = row end
+        end
+    end
+    if not objective then return end
+    local entry = mount.acquisition
+    local item = mount.itemID
+    local detail = "请检查获奖角色的邮件、背包和银行，核实奖励是否已领取。"
+    if objective.achievementID and entry and objective.achievementID == entry.achievementID and entry.rewardItemID then
+        for _, id in ipairs(entry.items or {}) do
+            if id == entry.rewardItemID then item = id end
+        end
+        if entry.rewardItemID ~= item then
+            detail = "成就奖励物品 #" .. entry.rewardItemID .. "。请核对奖励列表、角色阵营和邮件。"
+        end
+    end
+    local title = item and ("核对坐骑物品 #" .. item .. " 并使用") or "核对奖励领取方式"
+    local row = add(report, "delivery", title, detail, "unknown")
+    row.itemID = item
+    report.uncertain = "已完成目标，图鉴仍未获得。请核对奖励。"
+end
+
 function guide.Requirements(mount, journal, kinds, covenantID, note)
     local report = { rows = {}, fields = {}, achievements = {} }
-    local route = mount.route
+    local route = guide.RouteFor(mount, covenantID)
     local manual = note and type(note.achievements) == "table" and note.achievements
-    if kinds.legacy or mount.temporary then
+    local held = mount.collected == false and not mount.temporary and guide.MountItemInBags(mount)
+    local side
+    if mount.faction or (mount.vendorGate and mount.vendorGate.bySide)
+        or (route and route.factionBySide) or (mount.weights.gate and mount.weights.gate.factionBySide) then
+        side = readAPI(UnitFactionGroup, "string", "player")
+    end
+    local required = mount.faction == 0 and "Horde" or (mount.faction == 1 and "Alliance")
+    local learnRep = guide.LearnReputation[mount.spellID]
+    if learnRep and not kinds.legacy and not mount.temporary then
+        purchase(report, learnRep, mount.itemID and ("学习坐骑物品 #" .. mount.itemID) or "坐骑学习条件", side)
+        report.hasStanding = true
+    end
+    local retired = guide.RetiredSources[mount.spellID]
+    local replacement = guide.ReplacementSources[mount.spellID]
+    local limited = guide.LimitedSources[mount.spellID]
+    if held and (not required or required == side) then
+        local row = add(report, "learn", "使用背包中的坐骑物品", "背包物品 #" .. held)
+        row.itemID = held
+    elseif kinds.legacy or mount.temporary then
         local event = guide.LegacyMounts[mount.spellID]
-        report.unavailable = mount.temporary or (event and "安其拉开门事件已结束" or "图鉴标记为绝版")
-        add(report, "legacy", report.unavailable, event and "MountTracker" or (mount.temporary and "内置资料" or "坐骑图鉴"), "unavailable")
-    elseif kinds.treasure and mount.collected == false and mount.itemID
-        and (readAPI(C_Item and C_Item.GetItemCount, "number", mount.itemID) or 0) > 0 then
-        add(report, "learn", "使用背包中的坐骑物品", "背包物品 #" .. mount.itemID)
+        report.unavailable = mount.temporary or (retired and retired.reason)
+            or (event and "安其拉开门事件已结束" or "图鉴标记为绝版")
+        local origin = event and "MountTracker" or ((mount.temporary or retired) and "内置资料" or "坐骑图鉴")
+        add(report, "legacy", report.unavailable, origin, "unavailable")
+    elseif kinds.recheck then
+        local old = retired.recheck .. "成就暂不可读"
+        if kinds.recheck == "token" then
+            old = "背包中有先祖凤凰蛋，请核对是否仍可兑换"
+        elseif type(kinds.recheck) == "number" then
+            old = "账号有" .. retired.recheck .. "成就 #" .. kinds.recheck
+        end
+        report.uncertain = "原途径已关闭，仅旧资格可能补购。请用当年达标的角色核对。"
+        if retired.token then
+            report.uncertain = "原挑战已关闭，请核对旧成就、先祖凤凰蛋和已解锁的颜色。"
+        end
+        add(report, "vendor", "核对旧资格能否补购", old, "unknown")
+    elseif replacement then
+        local hint = guide.ReplacementHints[replacement]
+        if replacement == "unreleased" then
+            report.unavailable, report.unreleased = hint, true
+            add(report, replacement, "未确认正式开放", hint, "unavailable")
+        elseif replacement == "class" then
+            local raceOK, _, race = pcall(UnitRace, "player")
+            local classOK, _, class = pcall(UnitClass, "player")
+            local eligible = raceOK and classOK and guide.Read(race, "string") == "Draenei"
+                and guide.Read(class, "string") == "PALADIN"
+            add(report, "faction", "使用德莱尼圣骑士", hint, eligible and "met" or "unknown")
+            if not eligible then report.uncertain = hint end
+            add(report, "learn", "核对职业坐骑技能", "圣骑士训练师")
+        else
+            add(report, replacement, actions[replacement], hint)
+        end
+    elseif limited then
+        report.uncertain = limited
+        if kinds.vendor and mount.vendorPoints then
+            add(report, "vendor", "核对原商人是否在售", limited, "unknown")
+        else
+            add(report, "event", "当前获取途径待核实", limited, "unknown")
+        end
     elseif guide.EndedPvP[mount.spellID] and not journal.sourceKinds.vendor then
         report.uncertain = "原赛季奖励已结束，后续兑换途径未知。"
         add(report, "pvp", guide.EndedPvP[mount.spellID] .. "已结束", "评级 PvP 赛季奖励", "unknown")
@@ -454,39 +650,52 @@ function guide.Requirements(mount, journal, kinds, covenantID, note)
         if journal.sourceKinds.unknown then report.uncertain = "图鉴未确认当前可用的获取途径。" end
         report.multiple = not route and multipleSources(kinds, journal)
         if kinds.vendor and not kinds.trading and not report.multiple and not report.uncertain
-            and not guide.Routes[mount.spellID] and not (route and route.tokenAchievementID) then
+            and not guide.Routes[mount.spellID] and not (route and (route.tokenAchievementID or route.saddle)) then
             report.prices = mount.weights.prices
         end
+        if guide.TownHallMounts[mount.spellID] then townHallRequirement(report) end
         local gate = mount.weights.gate
-        local side
-        if mount.faction or (route and route.factionBySide) or (gate and gate.factionBySide) then
-            side = readAPI(UnitFactionGroup, "string", "player")
-        end
-        if mount.faction == 0 or mount.faction == 1 then
-            local required = mount.faction == 0 and "Horde" or "Alliance"
+        if required then
             local row = add(report, "faction", mount.faction == 0 and "使用部落角色" or "使用联盟角色", "图鉴阵营限制", "unknown")
             if side then row.state = status(side == required) end
         end
         if route then
             local origin = route == guide.ReferenceRoutes[mount.spellID] and "MountTracker" or "内置路线"
             if route.covenantID then
-                local row = add(report, "covenant", "加入格里恩 · 晋升之路", origin, "unknown")
+                local title = route.covenantID == 4 and "加入通灵领主 · 憎恶工厂" or "加入格里恩 · 晋升之路"
+                local row = add(report, "covenant", title, origin, "unknown")
                 if covenantID then row.state = status(covenantID == route.covenantID) end
             end
             if route.achievementID then
                 report.hasReward = route.achievementReward
                 achievement(report, route.achievementID, origin .. (route.achievementReward and " · 奖励" or " · 购买条件"),
-                    not route.achievementReward, false, manual)
+                    not (route.achievementReward or route.accountWide), false, manual, route)
             end
-            if route.tokenAchievementID then
+            if route.saddle then
+                origin = "邪气鞍座兑换"
+                if route.tokenAchievementID then
+                    achievement(report, route.tokenAchievementID, "可奖励邪气鞍座，兑换无需此成就", false, true, manual)
+                end
+            elseif route.tokenAchievementID then
                 origin = "至暗之夜第 2 赛季"
                 achievement(report, route.tokenAchievementID, "迷时鞍座来源 · 赛季评分 3600", false, true, manual)
             end
             purchase(report, route, origin, side, report.prices ~= nil)
+            if route.extraPrice then purchase(report, route.extraPrice, origin, side) end
         end
         if gate and (gate.factionID or gate.factionBySide) and not (route and (route.renownLevel or route.standing)) then
-            purchase(report, gate, "正式服图鉴 #" .. mount.weights.mountID, side)
+            local source = gate.rewardID and ("名望奖励 #" .. gate.rewardID) or ("正式服图鉴 #" .. mount.weights.mountID)
+            purchase(report, gate, source, side, false, covenantID)
             report.hasStanding = true
+        end
+        local seasonal = guide.SeasonalRenown[mount.spellID]
+        if seasonal then
+            local title = ("%s · 旅程等级 %d 解锁"):format(seasonal.name, seasonal.level)
+            add(report, "renown", title, "名望奖励 #" .. seasonal.rewardID, "unknown").reference = true
+            report.uncertain = "赛季解锁记录仅供参考，请核对当前商人出售条件。"
+        end
+        if mount.vendorGate and kinds.vendor and not report.hasStanding and not (route and route.standing) then
+            racialPurchase(report, mount.vendorGate, side)
         end
         if journal.rewardAchievementID and not route then
             report.hasReward = true
@@ -504,9 +713,28 @@ function guide.Requirements(mount, journal, kinds, covenantID, note)
         weeklyReward(report, mount)
         if kinds.treasure and mount.weights.materials then treasureMaterials(report, mount.weights) end
         journalSteps(report, mount, journal, kinds, route, note)
-        if route and route.covenantID and route.vendor and not kinds.vendor then
-            add(report, "vendor", "向商人购买：" .. route.vendor.name, "内置路线 · 格里恩")
-            report.multiple = not kinds.unknown
+        local vendor = kinds.vendor and mount.vendorPoints and mount.vendorPoints[1]
+        local phase = vendor and guide.VendorPhaseQuests[vendor.npcID]
+        if phase and not (note and note.vendor ~= nil) and not journal.quests[phase.questID] then
+            local done = readAPI(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, "boolean", phase.questID)
+            if not done then
+                -- Player reports link this quest to NPC visibility, not to learning the item.
+                local state = done == false and "本角色未完成" or "本角色进度未知"
+                local row = add(report, "quest", ("%s #%d · %s"):format(phase.name, phase.questID, state),
+                    phase.hint, "unknown")
+                row.questID, row.questName, row.reference = phase.questID, phase.name, true
+                report.uncertain = report.uncertain or "商人可能受任务阶段影响，请核对「" .. phase.name .. "」。"
+            end
+        end
+        if gate and gate.alternate then
+            report.multiple = true
+            report.alternative = gate.alternate
+        end
+        if gate and gate.direct then
+            -- A replacement purchase is optional for an automatic reward.
+            for _, row in ipairs(report.rows) do
+                if row.kind == "cost" or row.kind == "vendor" then row.reference = true end
+            end
         end
         if #report.rows == 0 or (not route and (kinds.unknown or kinds.other) and not next(journal.quests)
             and not next(journal.sourceKinds) and not report.hasReward) then
@@ -516,6 +744,7 @@ function guide.Requirements(mount, journal, kinds, covenantID, note)
         end
     end
 
+    checkDelivery(report, mount)
     local ids = {}
     for id in pairs(journal.achievementIDs) do ids[#ids + 1] = id end
     for id, linked in pairs(manual or {}) do

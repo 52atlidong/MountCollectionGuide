@@ -19,6 +19,7 @@ guide.SourceWeights = {
 -- Spell IDs, not journal IDs. Only apply a weight to its matching acquisition step.
 -- Material locations and drop samples are documented in README.md.
 guide.DifficultyWeights = {
+    [318051] = { achievement = { 68, "等待剧目轮换并完成演出" } },
     -- Remaining challenge at the final rank, then effort from rank one.
     [1264643] = { rank = { 55, 88 } },
     [1264621] = { rank = { 38, 72 } },
@@ -103,6 +104,7 @@ function guide.WeightsFor(spellID, route, metadata)
             profile.source = profile.group
         end
     end
+    profile.gate = guide.RenownGates[spellID] or profile.gate
     profile.dropChance = profile.dropChance or (metadata and metadata.dropChance)
     local level = (route and route.renownLevel) or (profile.gate and profile.gate.renownLevel)
     if level then profile.renownWeight = math.min(85, 40 + 1.6 * level) end

@@ -2,14 +2,18 @@ local _, guide = ...
 
 -- SavedVariables already scope this ledger to the local WoW account.
 -- Shared storage is read live, never copied into a character's personal stock.
-local trackedItems, trackedCurrencies = {}, {}
+local ANIMA = 1813
+local trackedItems, trackedCurrencies = {}, { [ANIMA] = true }
 local function track(price)
     if price.costItemID then trackedItems[price.costItemID] = true end
     if price.currencyID then trackedCurrencies[price.currencyID] = true end
 end
 
 for _, routes in ipairs({ guide.Routes, guide.ReferenceRoutes }) do
-    for _, route in pairs(routes) do track(route) end
+    for _, route in pairs(routes) do
+        track(route)
+        if route.extraPrice then track(route.extraPrice) end
+    end
 end
 for _, profile in pairs(guide.DifficultyWeights) do
     if profile.prices then
@@ -29,6 +33,36 @@ end
 local function itemCount(id, bank, shared)
     local n = read(C_Item and C_Item.GetItemCount, "number", id, bank, false, bank, shared)
     if n and n >= 0 then return n end
+end
+
+-- One pass over equipped bags per change, even when listing the entire journal.
+-- A bank or another character's snapshot cannot establish that an item is usable.
+local bagItems
+local function inBags(id)
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemID) then
+        return (itemCount(id, false, false) or 0) > 0
+    end
+    if not bagItems then
+        bagItems = {}
+        for bag = 0, NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5 do
+            local slots = read(C_Container.GetContainerNumSlots, "number", bag) or 0
+            for slot = 1, slots do
+                local item = read(C_Container.GetContainerItemID, "number", bag, slot)
+                if item then bagItems[item] = true end
+            end
+        end
+    end
+    return bagItems[id]
+end
+
+function guide.MountItemInBags(mount)
+    if mount.itemID and inBags(mount.itemID) then return mount.itemID end
+    local items = mount.acquisition and mount.acquisition.items
+    if items then
+        for _, id in ipairs(items) do
+            if id ~= mount.itemID and inBags(id) then return id end
+        end
+    end
 end
 
 function guide.ItemStock(id, personalOnly)
@@ -102,7 +136,8 @@ function guide.SaveInventory(items, currencies)
             if wide then
                 character.currencies[id] = nil
             elseif wide == false and n and n >= 0 then
-                character.currencies[id] = { quantity = n, updated = now }
+                character.currencies[id] = { quantity = n, updated = now,
+                    covenantID = id == ANIMA and guide.ActiveCovenant() or nil }
             end
         end
     end
@@ -112,6 +147,7 @@ end
 local pending, itemsDirty, currenciesDirty
 local indexedPrices
 function guide.InventoryEvent(event)
+    if event == "PLAYER_ENTERING_WORLD" or event == "BAG_UPDATE_DELAYED" then bagItems = nil end
     if event == "PLAYER_LOGOUT" then
         guide.SaveInventory(true, true)
         return
@@ -128,7 +164,7 @@ function guide.InventoryEvent(event)
         itemsDirty, currenciesDirty = true, true
     elseif event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
         itemsDirty = true
-    elseif event == "CURRENCY_DISPLAY_UPDATE" then
+    elseif event == "CURRENCY_DISPLAY_UPDATE" or event == "COVENANT_CHOSEN" then
         currenciesDirty = true
     else
         return
@@ -148,6 +184,46 @@ end
 
 local function personalText(stock)
     return "背包 " .. amount(stock.bags) .. " · 个人银行 " .. amount(stock.bank)
+end
+
+-- Keep one active reservoir per character. A partial stack cannot be pooled
+-- across characters to buy another Traveler's Anima Cache.
+function guide.AnimaOverview()
+    local guid = playerID()
+    local ledger = MountCollectionGuideDB and MountCollectionGuideDB.inventory
+    local result = { rows = {}, total = 0, boxes = 0, known = 0 }
+    local function append(label, n, covenantID, updated, current)
+        if type(n) ~= "number" or n < 0 then n = nil end
+        local boxes = n and math.floor(n / 1000)
+        if n then
+            result.known = result.known + 1
+            result.total = result.total + n
+            result.boxes = result.boxes + boxes
+        end
+        local stamp = type(updated) == "number" and read(date, "string", "%Y-%m-%d %H:%M", updated)
+        result.rows[#result.rows + 1] = { label = label, quantity = n, boxes = boxes,
+            covenantID = covenantID, current = current, stamp = stamp }
+    end
+    if guid then
+        local info = read(C_CurrencyInfo and C_CurrencyInfo.GetCurrencyInfo, "table", ANIMA)
+        local n = info and guide.Read(info.quantity, "number")
+        append(playerLabel() or "当前角色", n, guide.ActiveCovenant(), nil, true)
+        if guide.CurrencyScope(ANIMA, info) then return result end
+    end
+    if type(ledger) == "table" then
+        for other, character in pairs(ledger) do
+            if other ~= guid and type(character) == "table" and type(character.label) == "string" then
+                local entry = type(character.currencies) == "table" and character.currencies[ANIMA]
+                if type(entry) ~= "table" then entry = {} end
+                append(character.label, entry.quantity, entry.covenantID, entry.updated)
+            end
+        end
+    end
+    table.sort(result.rows, function(a, b)
+        if a.quantity ~= b.quantity then return (a.quantity or -1) > (b.quantity or -1) end
+        return a.label < b.label
+    end)
+    return result
 end
 
 local function snapshot(entry, label, item)

@@ -45,6 +45,14 @@ function guide.SourceSections(mount, detail)
     if mount.temporary then
         return { { kind = "temporary", rows = { { label = "用途", value = mount.temporary } } } }, ""
     end
+    local retired = guide.RetiredSources[mount.spellID]
+    if retired and detail.sourceKinds.legacy then
+        return { { kind = "legacy", rows = { { label = "历史条件", value = retired.history } } } }, ""
+    end
+    local replacement = guide.ReplacementSources[mount.spellID]
+    if replacement then
+        return {}, ""
+    end
     local sections, usedFields, usedPoints = {}, {}, {}
     local journal, points = detail.journal, detail.locations
     local walk = detail.report.timewalking
@@ -81,6 +89,13 @@ function guide.SourceSections(mount, detail)
             if locationLabel and not locationSection then locationSection = section end
             local targets = takeFields(kind)
             if kind == "vendor" then
+                if guide.LimitedSources[mount.spellID] then
+                    takeFields("price")
+                    addSourceRow(section, "历史位置", "活动开放与商品库存待核实")
+                elseif detail.sourceKinds.recheck then
+                    takeFields("price")
+                    addSourceRow(section, "历史条件", retired.history)
+                end
                 if walk then
                     takeFields("zone")
                     if not walk.current then
@@ -94,7 +109,12 @@ function guide.SourceSections(mount, detail)
                     local vendor = detail.vendor
                     local id = vendor.npcID and ("  #" .. vendor.npcID) or ""
                     section.targetName = vendor.name
-                    addSourceRow(section, title, vendor.name .. id, targetPoint(section, vendor.name))
+                    local point
+                    if #points == 1 or not guide.VindicaarUpperDeck[vendor.mapID] then
+                        point = targetPoint(section, vendor.name)
+                    end
+                    local coords = point and (" · %.2f, %.2f"):format(point.x, point.y) or ""
+                    addSourceRow(section, title, vendor.name .. id .. coords, point)
                 elseif detail.vendorOverride or #targets == 0 then
                     addSourceRow(section, title, detail.vendorStatus)
                 else

@@ -9,8 +9,10 @@
 
 Libs\LycUI\LycUI.lua
 Data.lua
+VendorData.lua
 RouteData.lua
 MountMetadata.lua
+AcquisitionIndex.lua
 WeightIndex.lua
 DifficultyData.lua
 Filters.lua
